@@ -1,6 +1,10 @@
 package uk.co.undergroundbunker.cookiecrumbles.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,12 +29,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import uk.co.undergroundbunker.cookiecrumbles.plan.Meal
-import uk.co.undergroundbunker.cookiecrumbles.plan.SampleMeals
 
 /** Pick something to cook. Recipes are added on the server's management page. [onCook] opens the cooking screen. */
 @Composable
@@ -72,30 +78,81 @@ fun RecipesScreen(state: RecipesState, onCook: (Meal) -> Unit) {
                 }
                 note?.let { Text(it, color = Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 2.dp)) }
             }
-            items(state.rows, key = { it.id }) { (val id, val name, val subtitle, val saved) ->
-                RecipeRow(
-                    name = name,
-                    subtitle = if (state.opening == id) "Getting the latest copy…" else subtitle,
-                    trailing = if (saved) "Saved" else null,
-                    onRemove = if (saved) ({ state.remove(id) }) else null,
-                    onClick = { state.open(id, onCook) },
-                )
-            }
+            item { SearchBox(state.query) { state.query = it } }
             item {
-                RecipeRow(
-                    name = SampleMeals.fryUp.name,
-                    subtitle = "Sample meal, built in",
-                    trailing = null,
-                    onRemove = null,
-                    onClick = { if (!state.busy) onCook(SampleMeals.fryUp) },
-                )
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Chip("All", on = state.category == null) { state.category = null }
+                    for (c in state.categories) {
+                        Chip(c, on = state.category.equals(c, ignoreCase = true)) { state.category = c }
+                    }
+                    Chip("Sort: ${state.sort.label}", on = false) {
+                        state.sort = if (state.sort == RecipeSort.AZ) RecipeSort.NEWEST else RecipeSort.AZ
+                    }
+                }
+            }
+            val groups = state.groups
+            if (groups.isEmpty()) {
+                item { Text("Nothing matches “${state.query.trim()}”.", color = Muted, fontSize = 15.sp, modifier = Modifier.padding(vertical = 8.dp)) }
+            }
+            for ((val name, val rows) in groups) {
+                item(key = "group|$name") {
+                    Text(name, color = Yolk, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+                }
+                items(rows, key = { "$name|${it.id}" }) { row -> RecipeItem(state, row, onCook) }
             }
         }
     }
 }
 
 @Composable
-private fun RecipeRow(name: String, subtitle: String, trailing: String?, onRemove: (() -> Unit)?, onClick: () -> Unit) {
+private fun RecipeItem(state: RecipesState, row: RecipeRow, onCook: (Meal) -> Unit) {
+    (val id, val name, val subtitle, val saved) = row
+    RecipeCard(
+        name = name,
+        subtitle = if (state.opening == id) "Getting the latest copy…" else subtitle,
+        trailing = if (saved) "Saved" else null,
+        onRemove = if (saved) ({ state.remove(id) }) else null,
+        onClick = { state.open(id, onCook) },
+    )
+}
+
+@Composable
+private fun SearchBox(text: String, onChange: (String) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).background(Iron2, RoundedCornerShape(12.dp)).padding(start = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.weight(1f)) {
+            if (text.isEmpty()) Text("Search recipes, ingredients…", color = Muted, fontSize = 16.sp)
+            BasicTextField(
+                value = text,
+                onValueChange = onChange,
+                singleLine = true,
+                textStyle = TextStyle(color = Cream, fontSize = 16.sp),
+                cursorBrush = SolidColor(Yolk),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (text.isNotEmpty()) {
+            Box(Modifier.size(48.dp).clickable { onChange("") }, contentAlignment = Alignment.Center) {
+                Text("✕", color = Muted, fontSize = 16.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Chip(label: String, on: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier.heightIn(min = 40.dp).background(if (on) Yolk else Iron2, RoundedCornerShape(20.dp))
+            .clickable(onClick = onClick).padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(label, color = if (on) Iron else Cream, fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
+}
+
+@Composable
+private fun RecipeCard(name: String, subtitle: String, trailing: String?, onRemove: (() -> Unit)?, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 64.dp).background(Iron2, RoundedCornerShape(12.dp))
             .clickable(onClick = onClick).padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),

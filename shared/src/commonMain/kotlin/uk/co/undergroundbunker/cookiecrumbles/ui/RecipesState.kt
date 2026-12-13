@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import uk.co.undergroundbunker.cookiecrumbles.plan.Meal
+import uk.co.undergroundbunker.cookiecrumbles.plan.SampleMeals
 import uk.co.undergroundbunker.cookiecrumbles.recipes.Recipe
 import uk.co.undergroundbunker.cookiecrumbles.recipes.RecipeClient
 import uk.co.undergroundbunker.cookiecrumbles.recipes.RecipeError
@@ -23,8 +24,6 @@ class RecipesState(
     private val shelf: RecipeShelf,
     private val scope: CoroutineScope,
 ) {
-    data class Row(val id: String, val name: String, val subtitle: String, val saved: Boolean)
-
     var saved by mutableStateOf(load())
         private set
     var library by mutableStateOf<List<RecipeSummary>?>(null)
@@ -41,22 +40,39 @@ class RecipesState(
     var message by mutableStateOf<String?>(null)
         private set
 
+    /** Search box text. */
+    var query by mutableStateOf("")
+    /** Category chip picked; null shows all. */
+    var category by mutableStateOf<String?>(null)
+    var sort by mutableStateOf(RecipeSort.AZ)
+
     val serverConfigured: Boolean get() = client != null
     val busy: Boolean get() = opening != null
 
-    /** The library, newest first, then anything only saved on this phone. */
-    val rows: List<Row>
+    /** The library, anything only saved on this phone, and the built-in sample. */
+    val rows: List<RecipeRow>
         get() {
             val savedIds = saved.map { it.id }.toSet()
-            val fromServer = library.orEmpty().map { (val id, val name, val sourceUrl) ->
-                Row(id, name, hostOf(sourceUrl) ?: "written by hand", saved = id in savedIds)
+            val fromServer = library.orEmpty().map { (val id, val name, val sourceUrl, val updatedAt, val categories, val searchTerms) ->
+                RecipeRow(id, name, hostOf(sourceUrl) ?: "written by hand", id in savedIds, categories, searchTerms, updatedAt)
             }
             val serverIds = fromServer.map { it.id }.toSet()
-            val onlyHere = saved.filter { it.id !in serverIds }.map { (val id, val name, val source) ->
+            val onlyHere = saved.filter { it.id !in serverIds }.map { (val id, val name, val source, val categories, val searchTerms) ->
                 val where = hostOf(source?.url) ?: "written by hand"
-                Row(id, name, if (library != null) "$where · only on this phone" else where, saved = true)
+                RecipeRow(id, name, if (library != null) "$where · only on this phone" else where, true, categories, searchTerms)
             }
-            return fromServer + onlyHere
+            return fromServer + onlyHere + SAMPLE
+        }
+
+    /** Every category the recipes have, for the chips. */
+    val categories: List<String> get() = categoriesOf(rows)
+
+    /** What to list, after search, the category chip and sorting. A chip whose recipes have all gone shows everything. */
+    val groups: List<RecipeGroup>
+        get() {
+            val all = rows
+            val picked = category?.takeIf { c -> categoriesOf(all).any { it.equals(c, ignoreCase = true) } }
+            return arrange(all, query, picked, sort)
         }
 
     fun refresh() {
@@ -78,6 +94,7 @@ class RecipesState(
     /** Get the latest copy from the server (it may have been fixed on the management page), else use the saved one. */
     fun open(id: String, onCook: (Meal) -> Unit) {
         if (busy) return
+        if (id == SAMPLE.id) return onCook(SampleMeals.fryUp)
         val local = saved.firstOrNull { it.id == id }
         val c = client
         if (c == null) {
@@ -125,6 +142,17 @@ class RecipesState(
             // Cooking still works; it just won't be there offline.
         }
         saved = load()
+    }
+
+    private companion object {
+        val SAMPLE = RecipeRow(
+            id = "sample:fry-up",
+            name = SampleMeals.fryUp.name,
+            subtitle = "Sample meal, built in",
+            saved = false,
+            categories = listOf("Breakfast"),
+            searchTerms = listOf("sample", "bacon", "sausages", "eggs", "beans", "toast", "brunch"),
+        )
     }
 
     private fun load(): List<Recipe> = try { shelf.all() } catch (e: Exception) { emptyList() }

@@ -30,6 +30,9 @@ data class Recipe(
     val stations: List<String>,
     val dishes: List<RecipeDish>,
     val ingredients: List<Ingredient> = emptyList(),
+    /** Empty means unsorted. */
+    val categories: List<String> = emptyList(),
+    val searchTerms: List<String> = emptyList(),
 )
 
 @Serializable
@@ -84,6 +87,8 @@ data class RecipeSummary(
     val sourceUrl: String? = null,
     /** Unix seconds. */
     val updatedAt: Double = 0.0,
+    val categories: List<String> = emptyList(),
+    val searchTerms: List<String> = emptyList(),
 )
 
 /** The plan the cooking screen runs. */
