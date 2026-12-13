@@ -5,6 +5,8 @@ import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import uk.co.undergroundbunker.cookiecrumbles.plan.Alert
 import uk.co.undergroundbunker.cookiecrumbles.plan.AlertKind
 import uk.co.undergroundbunker.cookiecrumbles.plan.CookingSession
@@ -37,6 +39,13 @@ class CookingState(val meal: Meal, private val output: AlertOutput) {
         private set
     var sheetOpen by mutableStateOf(true)
 
+    /** The cooking step whose Done now / +time panel is open. */
+    var selected by mutableStateOf<String?>(null)
+        private set
+
+    /** Block positions from the last timeline draw, for tap hit-testing. Not observable. */
+    internal val hitRects = mutableListOf<Pair<Rect, String>>()
+
     private var last: TimeSource.Monotonic.ValueTimeMark? = null
     private var skip = 0.0
 
@@ -57,7 +66,7 @@ class CookingState(val meal: Meal, private val output: AlertOutput) {
     private fun deliver(a: Alert) {
         val text = alertText(a)
         output.deliver(a, text)
-        if (a.kind != AlertKind.REPLAN || a.servedEarlierBySec > 0) overlay = a
+        if (a.kind != AlertKind.REPLAN || a.servedEarlierBySec > 0 || a.servedLaterBySec > 0) overlay = a
     }
 
     // ---- actions ----
@@ -86,7 +95,24 @@ class CookingState(val meal: Meal, private val output: AlertOutput) {
     /** Ticking prep never starts the clock by itself: the cook presses Start when ready. */
     fun setPrep(stepId: String, ready: Boolean = true) = session.setPrepReady(stepId, ready)
 
-    fun done(stepId: String) = session.markDone(stepId)
+    fun done(stepId: String) { session.markDone(stepId); if (selected == stepId) selected = null }
+
+    fun addTime(stepId: String, sec: Int) { session.addTime(stepId, sec); selected = null }
+
+    fun untilISay(stepId: String) { session.untilISay(stepId); selected = null }
+
+    /** Open the adjust panel for a step, if it's cooking. Null closes it. */
+    fun select(stepId: String?) { selected = stepId?.takeIf { session.isAdjustable(it) } }
+
+    /** Select the cooking step under a tap on the timeline (with a little slack for fingers). */
+    fun tapTimeline(at: Offset, slackPx: Float) {
+        hitRects.firstOrNull { (r, id) -> r.inflate(slackPx).contains(at) && session.isAdjustable(id) }
+            ?.let { select(it.second) }
+    }
+
+    /** Steps cooking right now (including ones waiting for Done). */
+    fun onTheHeat(plan: List<PlannedStep>) =
+        plan.filter { it.status == StepStatus.ACTIVE || it.status == StepStatus.HOLD }
 
     fun dismiss() { overlay = null }
 

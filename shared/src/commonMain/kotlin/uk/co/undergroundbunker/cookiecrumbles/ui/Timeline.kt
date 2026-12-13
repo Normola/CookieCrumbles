@@ -1,6 +1,7 @@
 package uk.co.undergroundbunker.cookiecrumbles.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -8,7 +9,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -38,7 +43,9 @@ fun shortName(station: String) = shortStation[station] ?: station
 @Composable
 fun StationTimeline(state: CookingState, vertical: Boolean, modifier: Modifier = Modifier) {
     val tm = rememberTextMeasurer(cacheSize = 64)
-    Canvas(modifier) {
+    Canvas(modifier.pointerInput(state) {
+        detectTapGestures { state.tapTimeline(it, 6.dp.toPx()) }
+    }) {
         state.frame // redraw every frame
         drawTimeline(state, vertical, tm)
     }
@@ -61,6 +68,7 @@ private fun DrawScope.drawTimeline(state: CookingState, vertical: Boolean, tm: T
     val blockStyle = TextStyle(color = Iron, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, lineHeight = 13.sp)
 
     drawRect(Track)
+    state.hitRects.clear()
 
     clipRect(left = labelW, top = head) {
         // Lane separators and a faint line every minute.
@@ -75,6 +83,7 @@ private fun DrawScope.drawTimeline(state: CookingState, vertical: Boolean, tm: T
             t += 60
         }
 
+        // Prep tails first, so blocks sit on top of them.
         for (ps in plan) {
             val i = stations.indexOf(ps.step.station).coerceAtLeast(0)
             val dish = Color(ps.dish.color)
@@ -92,13 +101,25 @@ private fun DrawScope.drawTimeline(state: CookingState, vertical: Boolean, tm: T
                     pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx())),
                 )
             }
+        }
 
+        for (ps in plan) {
+            val i = stations.indexOf(ps.step.station).coerceAtLeast(0)
+            val dish = Color(ps.dish.color)
             val len = max(4.dp.toPx(), ((ps.endSec - ps.startSec) * pps).toFloat() - 2.dp.toPx())
             val r = if (vertical) Rect(Offset(i * lane + 3.dp.toPx(), pos(ps.startSec)), Size(lane - 6.dp.toPx(), len))
             else Rect(Offset(pos(ps.startSec), i * lane + 4.dp.toPx()), Size(len, lane - 8.dp.toPx()))
             val corner = CornerRadius(7.dp.toPx())
             val alpha = if (ps.status == StepStatus.DONE) 0.3f else 1f
-            drawRoundRect(dish.copy(alpha = alpha), r.topLeft, r.size, corner)
+            // Upcoming steps are striped; steps happening now are solid.
+            val upcoming = ps.status == StepStatus.UP
+            if (upcoming) drawStripes(r, corner, dish) else drawRoundRect(dish.copy(alpha = alpha), r.topLeft, r.size, corner)
+            state.hitRects += r to ps.step.id
+            if (state.selected == ps.step.id) {
+                val pad = 3.dp.toPx()
+                drawRoundRect(Color.White, r.topLeft - Offset(pad, pad), Size(r.width + 2 * pad, r.height + 2 * pad),
+                    CornerRadius(9.dp.toPx()), style = Stroke(3.dp.toPx()))
+            }
             when (ps.status) {
                 StepStatus.ACTIVE -> drawRoundRect(Cream, r.topLeft, r.size, corner, style = Stroke(2.dp.toPx()))
                 StepStatus.HOLD, StepStatus.WAITING_ON_PREP -> {
@@ -110,7 +131,7 @@ private fun DrawScope.drawTimeline(state: CookingState, vertical: Boolean, tm: T
             }
             if (r.width > 12.dp.toPx() && r.height > 12.dp.toPx()) {
                 val layout = tm.measure(
-                    ps.step.title, blockStyle.copy(color = blockStyle.color.copy(alpha = alpha)),
+                    ps.step.title, if (upcoming) blockStyle.copy(color = Cream) else blockStyle.copy(color = blockStyle.color.copy(alpha = alpha)),
                     overflow = TextOverflow.Clip, softWrap = vertical, maxLines = if (vertical) 3 else 1,
                     constraints = Constraints(maxWidth = (r.width - 8.dp.toPx()).toInt().coerceAtLeast(1)),
                 )
@@ -135,4 +156,19 @@ private fun DrawScope.drawTimeline(state: CookingState, vertical: Boolean, tm: T
         else Offset(6.dp.toPx(), i * lane + (lane - layout.size.height) / 2)
         drawText(layout, topLeft = topLeft)
     }
+}
+
+/** Upcoming: diagonal stripes in the dish colour over a dark wash, so it reads as "not yet". */
+private fun DrawScope.drawStripes(r: Rect, corner: CornerRadius, dish: Color) {
+    val path = Path().apply { addRoundRect(RoundRect(r, corner)) }
+    clipPath(path) {
+        drawRect(dish.copy(alpha = 0.22f), r.topLeft, r.size)
+        val gap = 12.dp.toPx()
+        var x = r.left - r.height
+        while (x < r.right) {
+            drawLine(dish.copy(alpha = 0.6f), Offset(x, r.bottom), Offset(x + r.height, r.top), strokeWidth = 5.dp.toPx())
+            x += gap
+        }
+    }
+    drawRoundRect(dish.copy(alpha = 0.85f), r.topLeft, r.size, corner, style = Stroke(1.5.dp.toPx()))
 }

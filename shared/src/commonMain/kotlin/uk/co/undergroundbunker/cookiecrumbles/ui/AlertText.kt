@@ -69,9 +69,17 @@ fun alertText(a: Alert): AlertText {
         AlertKind.SERVE -> AlertText("All done", "Plate up!", "Everything is ready.", "Everything is ready. Plate up!")
         AlertKind.REPLAN -> AlertText(
             "New plan",
-            if (a.servedEarlierBySec > 0) "Serving ${fmt(a.servedEarlierBySec)} earlier" else "Serve time unchanged",
+            when {
+                a.servedEarlierBySec > 0 -> "Serving ${fmt(a.servedEarlierBySec)} earlier"
+                a.servedLaterBySec > 0 -> "Serving ${fmt(a.servedLaterBySec)} later"
+                else -> "Serve time unchanged"
+            },
             a.bottleneck?.let { "${it.name} sets the serve time" }.orEmpty(),
-            if (a.servedEarlierBySec > 0) "New plan. Serving ${spoken(a.servedEarlierBySec)} earlier." else null,
+            when {
+                a.servedEarlierBySec > 0 -> "New plan. Serving ${spoken(a.servedEarlierBySec)} earlier."
+                a.servedLaterBySec > 0 -> "New plan. Serving ${spoken(a.servedLaterBySec)} later."
+                else -> null
+            },
         )
     }
 }

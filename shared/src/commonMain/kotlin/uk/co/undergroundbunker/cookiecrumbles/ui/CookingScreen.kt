@@ -3,6 +3,8 @@ package uk.co.undergroundbunker.cookiecrumbles.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -30,7 +33,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import uk.co.undergroundbunker.cookiecrumbles.plan.StepKind
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -48,6 +55,7 @@ fun CookingScreen(state: CookingState) {
         BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
             if (maxWidth > maxHeight) LandscapeLayout(state, plan) else PortraitLayout(state, plan)
         }
+        state.selected?.takeIf { state.session.isAdjustable(it) }?.let { id -> AdjustPanel(state, plan.first { it.step.id == id }) }
         state.overlay?.let { AlertOverlay(state, it) }
     }
 }
@@ -56,7 +64,8 @@ fun CookingScreen(state: CookingState) {
 private fun PortraitLayout(state: CookingState, plan: List<PlannedStep>) {
     Column(Modifier.fillMaxSize()) {
         StatusBar(state)
-        NextCard(state, plan, Modifier.padding(horizontal = 10.dp).padding(bottom = 10.dp))
+        NextCard(state, plan, Modifier.padding(horizontal = 10.dp).padding(bottom = 8.dp))
+        OnTheHeat(state, plan, Modifier.padding(start = 10.dp, bottom = 8.dp))
         Box(Modifier.weight(1f).fillMaxWidth()) {
             StationTimeline(state, vertical = true, modifier = Modifier.fillMaxSize())
             PrepSheet(state, plan, Modifier.align(Alignment.BottomCenter))
@@ -69,8 +78,9 @@ private fun LandscapeLayout(state: CookingState, plan: List<PlannedStep>) {
     Row(Modifier.fillMaxSize()) {
         StationTimeline(state, vertical = false, modifier = Modifier.weight(1f).fillMaxHeight())
         Column(Modifier.width(280.dp).fillMaxHeight().background(Iron)) {
-            StatusBar(state)
+            StatusBar(state, narrow = true)
             NextCard(state, plan, Modifier.padding(horizontal = 10.dp).padding(bottom = 8.dp))
+            OnTheHeat(state, plan, Modifier.padding(start = 10.dp, bottom = 8.dp))
             Text("Get ready", color = Cream, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 12.dp))
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 10.dp)) {
                 PrepRows(state, state.prepList(plan), ink = Cream)
@@ -80,8 +90,27 @@ private fun LandscapeLayout(state: CookingState, plan: List<PlannedStep>) {
 }
 
 @Composable
-private fun StatusBar(state: CookingState) {
+private fun StatusBar(state: CookingState, narrow: Boolean = false) {
     val s = state.session
+    val testControls = @Composable {
+        // Test controls: run the meal faster while trying the app out.
+        if (s.started && !s.served) {
+            Chip(if (state.running) "Pause" else "Resume") { state.togglePause() }
+            Chip("${state.speed}×") { state.cycleSpeed() }
+            Chip("+1m") { state.skipMinute() }
+        }
+    }
+    if (narrow) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
+            Text(fmt(maxOf(0.0, s.serveAtSec - state.clock)), color = Yolk, fontSize = 34.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 36.sp, maxLines = 1, softWrap = false)
+            Text(
+                when { !s.started -> "Clock starts when you're set up"; s.served -> "Served"; else -> "to serve · cooking ${fmt(state.clock)}" },
+                color = Muted, fontSize = 13.sp,
+            )
+            Row(Modifier.padding(top = 6.dp)) { testControls() }
+        }
+        return
+    }
     Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(fmt(maxOf(0.0, s.serveAtSec - state.clock)), color = Yolk, fontSize = 34.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 36.sp)
@@ -90,12 +119,7 @@ private fun StatusBar(state: CookingState) {
                 color = Muted, fontSize = 13.sp,
             )
         }
-        // Test controls: run the meal faster while trying the app out.
-        if (s.started && !s.served) {
-            Chip(if (state.running) "Pause" else "Resume") { state.togglePause() }
-            Chip("${state.speed}×") { state.cycleSpeed() }
-            Chip("+1m") { state.skipMinute() }
-        }
+        testControls()
     }
 }
 
@@ -126,15 +150,15 @@ private fun NextCard(state: CookingState, plan: List<PlannedStep>, modifier: Mod
     val color = Color(p.dish.color)
     val where = "${p.dish.name} · ${p.step.station}"
     when (p.status) {
-        StepStatus.WAITING_ON_PREP -> Card(color, where, "waiting on you", "Prep: ${p.step.prep?.text}", modifier, striped = true) {
+        StepStatus.WAITING_ON_PREP -> Card(color, where, "do now · waiting on you", "Prep: ${p.step.prep?.text}", modifier, urgent = true) {
             CardButton("It's ready ✓") { state.setPrep(p.step.id) }
         }
-        StepStatus.HOLD -> Card(color, where, "check", "Is it ${p.step.cue?.removePrefix("until ")}?", modifier, striped = true) {
+        StepStatus.HOLD -> Card(color, where, "do now · check", "Is it ${p.step.cue?.removePrefix("until ")}?", modifier, urgent = true) {
             CardButton("Done") { state.done(p.step.id) }
         }
         else -> {
             val needPrep = p.step.prep != null && !p.prepReady && state.clock >= (p.prepAlertSec ?: Double.MAX_VALUE)
-            Card(color, where, "in ${fmt(p.startSec - state.clock)}", p.step.how, modifier) {
+            Card(color, "Up next · " + where, "in ${fmt(p.startSec - state.clock)}", p.step.how, modifier, upcoming = true) {
                 if (needPrep) CardButton("Ready: ${p.step.prep?.text}") { state.setPrep(p.step.id) }
             }
         }
@@ -144,18 +168,21 @@ private fun NextCard(state: CookingState, plan: List<PlannedStep>, modifier: Mod
 @Composable
 private fun Card(
     color: Color, label: String, right: String?, big: String, modifier: Modifier,
-    striped: Boolean = false, content: @Composable () -> Unit,
+    urgent: Boolean = false, upcoming: Boolean = false, content: @Composable () -> Unit,
 ) {
+    val shape = RoundedCornerShape(14.dp)
+    val ink = if (upcoming) Cream else Iron
     Column(
-        modifier.fillMaxWidth().background(color, RoundedCornerShape(14.dp))
-            .then(if (striped) Modifier.border(3.dp, Yolk, RoundedCornerShape(14.dp)) else Modifier)
+        modifier.fillMaxWidth().clip(shape)
+            .then(if (upcoming) Modifier.stripes(color) else Modifier.background(color))
+            .then(if (urgent) Modifier.border(3.dp, Yolk, shape) else if (upcoming) Modifier.border(2.dp, color, shape) else Modifier)
             .padding(horizontal = 12.dp, vertical = 10.dp),
     ) {
         Row {
-            Text(label, color = Iron, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            if (right != null) Text(right, color = Iron, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Text(label, color = ink, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            if (right != null) Text(right, color = ink, fontSize = 13.sp, fontWeight = FontWeight.Bold)
         }
-        Text(big, color = Iron, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 24.sp, modifier = Modifier.padding(top = 2.dp))
+        Text(big, color = ink, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 24.sp, modifier = Modifier.padding(top = 2.dp))
         content()
     }
 }
@@ -215,7 +242,7 @@ private fun PrepRows(state: CookingState, items: List<PlannedStep>, ink: Color) 
                     color = when { p.prepReady -> ink.copy(alpha = 0.45f); due -> Tomato; else -> ink },
                 )
                 Text(
-                    "${p.dish.name} · ${p.step.title.lowercase()} · needed in ${fmt(p.startSec - state.clock)}",
+                    "${p.dish.name} · ${p.step.title.lowercase()} · ${neededWhen(state, p)}",
                     color = ink.copy(alpha = 0.65f), fontSize = 13.sp,
                 )
             }
@@ -265,4 +292,87 @@ private fun OverlayButton(label: String, loud: Boolean, onClick: () -> Unit) {
         shape = RoundedCornerShape(12.dp),
         colors = ButtonDefaults.buttonColors(containerColor = if (loud) Iron else Cream, contentColor = if (loud) Cream else Iron),
     ) { Text(label, fontSize = 18.sp, fontWeight = FontWeight.Bold) }
+}
+
+/** Diagonal stripes in [color] over a dark wash: "coming up, not yet". */
+private fun Modifier.stripes(color: Color) = drawBehind {
+    drawRect(Iron2)
+    drawRect(color.copy(alpha = 0.25f))
+    val gap = 16.dp.toPx()
+    var x = -size.height
+    while (x < size.width) {
+        drawLine(color.copy(alpha = 0.55f), Offset(x, size.height), Offset(x + size.height, 0f), strokeWidth = 6.dp.toPx())
+        x += gap
+    }
+}
+
+/** Before Start the clock is paused, so say where in the cook it's needed rather than a countdown that doesn't move. */
+private fun neededWhen(state: CookingState, p: PlannedStep): String {
+    if (state.session.started) return "needed in ${fmt(p.startSec - state.clock)}"
+    val t = p.startSec.toInt()
+    return when {
+        t <= 0 -> "needed at start"
+        t % 60 == 0 -> "needed ${t / 60} min in"
+        else -> "needed ${fmt(p.startSec)} in"
+    }
+}
+
+/** Chips for every step cooking right now; tap one to adjust it. */
+@Composable
+private fun OnTheHeat(state: CookingState, plan: List<PlannedStep>, modifier: Modifier) {
+    val cooking = state.onTheHeat(plan)
+    if (cooking.isEmpty()) return
+    Row(modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+        Text("Cooking:", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(end = 6.dp))
+        for (p in cooking) {
+            val color = Color(p.dish.color)
+            val left = if (p.status == StepStatus.HOLD) "check" else fmt(p.endSec - state.clock)
+            Box(
+                Modifier.padding(end = 6.dp).height(40.dp).background(color, RoundedCornerShape(10.dp))
+                    .then(if (state.selected == p.step.id) Modifier.border(3.dp, Color.White, RoundedCornerShape(10.dp)) else Modifier)
+                    .clickable { state.select(p.step.id) }.padding(horizontal = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) { Text("${p.dish.name} · $left", color = Iron, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+        }
+    }
+}
+
+/** Done now / more time / until I say, for a step that's cooking. */
+@Composable
+private fun AdjustPanel(state: CookingState, p: PlannedStep) {
+    val color = Color(p.dish.color)
+    val untilReady = p.kind == StepKind.UNTIL_READY
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)).clickable { state.select(null) }) {
+        Column(
+            Modifier.align(Alignment.BottomCenter).widthIn(max = 560.dp).fillMaxWidth()
+                .background(Iron2, RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+                .border(3.dp, color, RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+                .clickable(enabled = false) {}
+                .windowInsetsPadding(WindowInsets.safeDrawing).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text("${p.dish.name} · ${p.step.station}", color = color, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Text(p.step.title, color = Cream, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
+            Text(
+                if (untilReady) "Cooking until you say it's done" else "${fmt(p.endSec - state.clock)} left",
+                color = Muted, fontSize = 15.sp,
+            )
+            AdjustButton("Done now", color, Iron) { state.done(p.step.id) }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                AdjustButton("+1 min", Iron, Cream, Modifier.weight(1f)) { state.addTime(p.step.id, 60) }
+                AdjustButton("+3 min", Iron, Cream, Modifier.weight(1f)) { state.addTime(p.step.id, 180) }
+            }
+            if (!untilReady) AdjustButton("Until I say", Iron, Cream) { state.untilISay(p.step.id) }
+            AdjustButton("Cancel", Color.Transparent, Muted) { state.select(null) }
+        }
+    }
+}
+
+@Composable
+private fun AdjustButton(label: String, bg: Color, fg: Color, modifier: Modifier = Modifier.fillMaxWidth(), onClick: () -> Unit) {
+    Button(
+        onClick, modifier.heightIn(min = 52.dp),
+        shape = RoundedCornerShape(12.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = bg, contentColor = fg),
+    ) { Text(label, fontSize = 17.sp, fontWeight = FontWeight.Bold) }
 }

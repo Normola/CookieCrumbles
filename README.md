@@ -12,6 +12,11 @@ This is a Kotlin Multiplatform project targeting Android, iOS.
     Similarly, if you want to edit the Desktop (JVM) specific part, the [jvmMain](./shared/src/jvmMain/kotlin)
     folder is the appropriate location.
 
+### Planned features
+
+- **Ingredients / shopping list page:** a page listing every ingredient the recipe (or the whole meal) needs,
+  so you know what to buy before you start cooking.
+
 ### Running the apps
 
 Use the run configurations provided by the run widget in your IDE's toolbar. You can also use these commands and options:

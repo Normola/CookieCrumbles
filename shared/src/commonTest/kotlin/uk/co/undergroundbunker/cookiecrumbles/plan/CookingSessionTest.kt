@@ -125,6 +125,58 @@ class CookingSessionTest {
         assertEquals(StepStatus.ACTIVE, s.statusOf("eggs0"))
     }
 
+    // ---- adjusting a step while it cooks (bacon fries 4:00 to 8:00, then flips until 11:00, then keeps warm) ----
+
+    @Test
+    fun burningBaconCanBeEndedEarlyAndTheNextStepStartsNow() {
+        val s = session()
+        s.runTo(300); s.markDone("bacon1")
+        val alerts = s.runTo(301)
+        assertEquals(StepStatus.DONE, s.statusOf("bacon1"))
+        assertEquals(300.0, s.planned("bacon2").startSec)
+        assertTrue(alerts.any { it.kind == AlertKind.NOW && it.step?.id == "bacon2" })
+        assertEquals(900.0, s.serveAtSec, "bacon wasn't the slowest dish, so serving stays put")
+        assertEquals(900.0, s.planned("bacon3").endSec, 0.5, "keep warm stretches instead")
+    }
+
+    @Test
+    fun pinkBaconCanHaveTimeAddedAndServingMovesLaterOnlyIfNeeded() {
+        val s = session()
+        s.runTo(300); s.addTime("bacon1", 60)
+        assertEquals(540.0, s.planned("bacon1").endSec)
+        assertEquals(900.0, s.serveAtSec, "a minute is absorbed by the keep-warm step")
+
+        s.addTime("bacon1", 300)
+        val alerts = s.runTo(301)
+        assertEquals(1020.0, s.serveAtSec, 0.5)
+        assertEquals(120.0, alerts.single { it.kind == AlertKind.REPLAN }.servedLaterBySec, 0.5)
+        assertEquals(720.0, s.planned("eggs0").startSec, 0.5, "eggs haven't started, so they slide later")
+    }
+
+    @Test
+    fun untilISayTurnsATimedStepIntoOneThatWaitsForDone() {
+        val s = session()
+        s.runTo(300); s.untilISay("bacon1")
+        assertEquals(StepKind.UNTIL_READY, s.planned("bacon1").kind)
+        val alerts = s.runTo(500)
+        assertEquals(480.0, alerts.single { it.kind == AlertKind.HOLD && it.step?.id == "bacon1" }.atSec)
+        assertEquals(StepStatus.HOLD, s.statusOf("bacon1"))
+        assertEquals(StepStatus.UP, s.statusOf("bacon2"))
+        s.markDone("bacon1"); s.runTo(501)
+        assertEquals(StepStatus.ACTIVE, s.statusOf("bacon2"))
+    }
+
+    @Test
+    fun onlyStepsThatAreCookingCanBeAdjusted() {
+        val s = session()
+        s.runTo(300)
+        assertTrue(s.isAdjustable("bacon1"))
+        assertFalse(s.isAdjustable("bacon2"), "not started yet")
+        assertFalse(s.isAdjustable("bacon0"), "already finished")
+        s.addTime("eggs0", 60) // ignored: eggs haven't started
+        assertEquals(600.0, s.planned("eggs0").startSec)
+    }
+
     @Test
     fun upcomingAlertsAreSortedAndIncludeServe() {
         val s = session(readyExcept = setOf("eggs0"))

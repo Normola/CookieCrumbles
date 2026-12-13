@@ -43,6 +43,8 @@ data class Alert(
     val prepMissing: Boolean = false,
     /** REPLAN: how many seconds earlier serving moved (0 if unchanged). */
     val servedEarlierBySec: Double = 0.0,
+    /** REPLAN: how many seconds later serving moved, after time was added to a step. */
+    val servedLaterBySec: Double = 0.0,
     /** REPLAN: the dish that now sets the serve time. */
     val bottleneck: Dish? = null,
 )
@@ -57,6 +59,8 @@ data class PlannedStep(
     /** When the prep alert fires (null if the step has no prep). */
     val prepAlertSec: Double?,
     val prepReady: Boolean,
+    /** The step's kind as currently planned: a step switched to "until I say" reports UNTIL_READY. */
+    val kind: StepKind,
 )
 
 /** An alert the current plan expects to fire later, for scheduling OS notifications. */
@@ -80,6 +84,12 @@ class CookingSession(val meal: Meal, var settings: PlanSettings = PlanSettings()
         var end = 0.0
         var startedAt: Double? = null
         var doneAt: Double? = null
+        /** Time the cook added with +1 min / +3 min. */
+        var extraSec = 0.0
+        /** Switched to "until I say": behaves as UNTIL_READY from now on. */
+        var openEnded = false
+        val kind get() = if (openEnded) StepKind.UNTIL_READY else step.kind
+        val dur get() = step.durationSec + extraSec
         var prepReady = false
         var skipGate = false
         var firedPrep = false
@@ -135,13 +145,45 @@ class CookingSession(val meal: Meal, var settings: PlanSettings = PlanSettings()
         if (ready && started && r.startedAt == null && nowSec >= r.start) { replan = Replan.QUIET; plan() }
     }
 
-    /** Mark an UNTIL_READY step done (early or late). Ignored for other steps or steps not yet started. */
+    /** True if [stepId] is cooking right now and the cook can end or extend it. */
+    fun isAdjustable(stepId: String): Boolean = byId.getValue(stepId).let { canAdjust(it) }
+
+    private fun canAdjust(r: Runtime) = started && r.startedAt != null && r.doneAt == null && nowSec < r.end + EPS
+
+    /**
+     * End a cooking step now: an UNTIL_READY step that's ready, or any step finishing early ("the bacon's catching").
+     * The dish's next step starts immediately and everything re-plans.
+     */
     fun markDone(stepId: String) {
         val r = byId.getValue(stepId)
-        if (r.step.kind != StepKind.UNTIL_READY || r.doneAt != null || r.startedAt == null) return
+        if (!canAdjust(r)) return
         r.doneAt = nowSec
         replan = Replan.LOUD
         plan() // re-plan at the moment of the tap; any resulting alert is returned by the next tick
+    }
+
+    /** Give a cooking step more time ("bacon's still pink"). The rest of its dish shifts; serving may move later. */
+    fun addTime(stepId: String, sec: Int) {
+        val r = byId.getValue(stepId)
+        if (!canAdjust(r) || r.step.kind == StepKind.CAN_WAIT) return
+        // For a held UNTIL_READY step, the new estimate counts from now.
+        if (r.kind == StepKind.UNTIL_READY && nowSec > r.startedAt!! + r.dur) r.extraSec = nowSec - r.startedAt!! - r.step.durationSec
+        r.extraSec += sec
+        r.firedHold = false // check again when the new estimate runs out
+        val old = serveAtSec
+        plan()
+        val later = serveAtSec - old
+        if (later > 2) pending += Alert(AlertKind.REPLAN, nowSec, servedLaterBySec = later, bottleneck = r.dish)
+    }
+
+    /** Stop timing a cooking step: it holds until the cook taps Done. */
+    fun untilISay(stepId: String) {
+        val r = byId.getValue(stepId)
+        if (!canAdjust(r) || r.step.kind == StepKind.CAN_WAIT || r.kind == StepKind.UNTIL_READY) return
+        r.openEnded = true
+        // Already past its time: hold straight away, without a "check" alert for something just decided.
+        r.firedHold = nowSec >= r.startedAt!! + r.dur
+        plan()
     }
 
     /** Advance the clock to [nowSec] and return the alerts that fired since the last tick. */
@@ -155,7 +197,7 @@ class CookingSession(val meal: Meal, var settings: PlanSettings = PlanSettings()
     // ---- queries ----
 
     fun snapshot(): List<PlannedStep> = runtimes.map {
-        PlannedStep(it.step, it.dish, it.start, it.end, status(it), prepAlertAt(it), it.prepReady)
+        PlannedStep(it.step, it.dish, it.start, it.end, status(it), prepAlertAt(it), it.prepReady, it.kind)
     }
 
     fun statusOf(stepId: String): StepStatus = status(byId.getValue(stepId))
@@ -177,8 +219,8 @@ class CookingSession(val meal: Meal, var settings: PlanSettings = PlanSettings()
                 if (r.firedNextFor == null && nextAt > nowSec) out += ScheduledAlert(AlertKind.NEXT, nextAt, r.step, r.dish)
                 out += ScheduledAlert(AlertKind.NOW, r.start, r.step, r.dish)
             }
-            if (r.step.kind == StepKind.UNTIL_READY && !r.firedHold) {
-                out += ScheduledAlert(AlertKind.HOLD, r.start + r.step.durationSec, r.step, r.dish)
+            if (r.kind == StepKind.UNTIL_READY && !r.firedHold) {
+                out += ScheduledAlert(AlertKind.HOLD, r.start + r.dur, r.step, r.dish)
             }
         }
         if (!served) out += ScheduledAlert(AlertKind.SERVE, serveAtSec, null, null)
@@ -190,36 +232,40 @@ class CookingSession(val meal: Meal, var settings: PlanSettings = PlanSettings()
     private fun prepAlertAt(r: Runtime): Double? =
         r.step.prep?.let { r.start - it.leadSec - settings.prepMarginSec }
 
-    private fun after(steps: List<Runtime>, i: Int) = steps.drop(i + 1).sumOf { it.step.durationSec }
+    private fun after(steps: List<Runtime>, i: Int) = steps.drop(i + 1).sumOf { it.dur }
 
-    /** Earliest this dish can finish, given what has already started. */
-    private fun laneMin(steps: List<Runtime>): Double {
-        if (steps.first().startedAt == null) return nowSec + steps.sumOf { it.step.durationSec }
+    /**
+     * Earliest this dish can finish, given what has already started.
+     * [keepRests]: count the planned length of CAN_WAIT steps that haven't started (e.g. a 2-minute rest).
+     * Rests are kept when pulling serving earlier, but may shrink to absorb a delay.
+     */
+    private fun laneMin(steps: List<Runtime>, keepRests: Boolean = false): Double {
+        if (steps.first().startedAt == null) return nowSec + steps.sumOf { it.dur }
         var c = nowSec
         for (r in steps) {
             val at = r.startedAt
             if (at != null) {
-                c = when (r.step.kind) {
-                    StepKind.UNTIL_READY -> r.doneAt ?: max(at + r.step.durationSec, nowSec + EPS)
+                c = r.doneAt ?: when (r.kind) {
+                    StepKind.UNTIL_READY -> max(at + r.dur, nowSec + EPS)
                     StepKind.CAN_WAIT -> at // can end any time once started, so never holds up serving
-                    StepKind.FIXED -> at + r.step.durationSec
+                    StepKind.FIXED -> at + r.dur
                 }
-            } else if (r.step.kind != StepKind.CAN_WAIT) {
-                c = max(c, nowSec) + r.step.durationSec // a step not yet started can't begin in the past
+            } else if (r.kind != StepKind.CAN_WAIT || keepRests) {
+                c = max(c, nowSec) + r.dur // a step not yet started can't begin in the past
             }
         }
         return c
     }
 
     private fun layout(steps: List<Runtime>) {
-        var c = if (steps.first().startedAt == null) serveAtSec - steps.sumOf { it.step.durationSec } else nowSec
+        var c = if (steps.first().startedAt == null) serveAtSec - steps.sumOf { it.dur } else nowSec
         steps.forEachIndexed { i, r ->
             val st = r.startedAt ?: c
             r.start = st
-            r.end = when (r.step.kind) {
-                StepKind.UNTIL_READY -> r.doneAt ?: max(st + r.step.durationSec, nowSec + EPS)
+            r.end = r.doneAt ?: when (r.kind) {
+                StepKind.UNTIL_READY -> max(st + r.dur, nowSec + EPS)
                 StepKind.CAN_WAIT -> max(st, serveAtSec - after(steps, i))
-                StepKind.FIXED -> st + r.step.durationSec
+                StepKind.FIXED -> st + r.dur
             }
             c = r.end
         }
@@ -245,17 +291,19 @@ class CookingSession(val meal: Meal, var settings: PlanSettings = PlanSettings()
         // Only first steps: later steps chain from their dish's actual progress and are marked after layout.
         markStarted(firstStepsOnly = true)
         val lanes = meal.dishes.map { byDish.getValue(it.id) }
-        val mins = lanes.map(::laneMin)
+        val mins = lanes.map { laneMin(it) }
         val need = mins.max()
         if (replan != Replan.NONE) {
             val old = serveAtSec
-            serveAtSec = need
-            val earlier = old - need
-            if (earlier > 2 || (replan == Replan.LOUD && need > nowSec)) {
+            // Pull earlier as far as the dishes allow while keeping planned rests; never later because of a rest.
+            val withRests = lanes.map { laneMin(it, keepRests = true) }
+            serveAtSec = max(need, minOf(old, withRests.max()))
+            val earlier = old - serveAtSec
+            if (earlier > 2 || (replan == Replan.LOUD && serveAtSec > nowSec)) {
                 pending += Alert(
                     AlertKind.REPLAN, nowSec,
                     servedEarlierBySec = if (earlier > 2) earlier else 0.0,
-                    bottleneck = meal.dishes[mins.indexOf(need)],
+                    bottleneck = meal.dishes[mins.indexOf(need)], // the dish that truly can't go faster
                 )
             }
             replan = Replan.NONE
@@ -270,9 +318,9 @@ class CookingSession(val meal: Meal, var settings: PlanSettings = PlanSettings()
     private fun status(r: Runtime): StepStatus = when {
         !started || nowSec < r.start -> StepStatus.UP
         r.startedAt == null -> StepStatus.WAITING_ON_PREP
-        r.step.kind == StepKind.UNTIL_READY -> when {
-            r.doneAt != null -> StepStatus.DONE
-            nowSec >= r.start + r.step.durationSec -> StepStatus.HOLD
+        r.doneAt != null -> StepStatus.DONE
+        r.kind == StepKind.UNTIL_READY -> when {
+            nowSec >= r.start + r.dur -> StepStatus.HOLD
             else -> StepStatus.ACTIVE
         }
         nowSec >= r.end -> StepStatus.DONE
