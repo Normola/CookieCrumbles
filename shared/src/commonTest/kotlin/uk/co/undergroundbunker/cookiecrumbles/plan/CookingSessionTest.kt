@@ -90,7 +90,7 @@ class CookingSessionTest {
     fun heldStepBlocksTheRestOfItsDishUntilDone() {
         val s = session()
         val alerts = s.runTo(850) // turned at 500 (moved 20s for the bacon), checked 30s late to make room for the eggs
-        assertEquals(830.0, alerts.single { it.kind == AlertKind.HOLD && it.step?.id == "sausage2" }.atSec)
+        assertEquals(830.0, alerts.single { (val kind, val step) -> kind == AlertKind.HOLD && step?.id == "sausage2" }.atSec)
         assertEquals(StepStatus.HOLD, s.statusOf("sausage2"))
         assertEquals(StepStatus.UP, s.statusOf("sausage3"))
         s.markDone("sausage2"); s.runTo(851)
@@ -115,7 +115,7 @@ class CookingSessionTest {
         val s = session(readyExcept = setOf("bacon1"))
         val alerts = s.runTo(241)
         assertEquals(StepStatus.ACTIVE, s.statusOf("bacon1")) // bacon is already in the pan
-        assertTrue(alerts.single { it.kind == AlertKind.NEXT && it.step?.id == "bacon1" }.prepMissing)
+        assertTrue(alerts.single { (val kind, val step) -> kind == AlertKind.NEXT && step?.id == "bacon1" }.prepMissing)
     }
 
     @Test
@@ -159,7 +159,7 @@ class CookingSessionTest {
         s.runTo(300); s.untilISay("bacon1")
         assertEquals(StepKind.UNTIL_READY, s.planned("bacon1").kind)
         val alerts = s.runTo(500)
-        assertEquals(480.0, alerts.single { it.kind == AlertKind.HOLD && it.step?.id == "bacon1" }.atSec)
+        assertEquals(480.0, alerts.single { (val kind, val step) -> kind == AlertKind.HOLD && step?.id == "bacon1" }.atSec)
         assertEquals(StepStatus.HOLD, s.statusOf("bacon1"))
         assertEquals(StepStatus.UP, s.statusOf("bacon2"))
         s.markDone("bacon1"); s.runTo(501)
@@ -205,9 +205,9 @@ class CookingSessionTest {
         val plan = s.snapshot()
         for (a in plan) for (b in plan) if (a !== b) assertFalse(clash(a, b), "${a.step.id} @${a.startSec} vs ${b.step.id} @${b.startSec}")
         assertEquals(900.0, s.serveAtSec)
-        meal.dishes.forEach { d ->
-            val last = s.planned(d.steps.last().id)
-            assertTrue(last.endSec in (900.0 - last.step.leewaySec)..900.0, "${d.name} ends ${last.endSec}")
+        meal.dishes.forEach { (val name, val steps) ->
+            (val step, val endSec) = s.planned(steps.last().id)
+            assertTrue(endSec in (900.0 - step.leewaySec)..900.0, "$name ends $endSec")
         }
     }
 
@@ -250,7 +250,7 @@ class CookingSessionTest {
         }
         val now = alerts.filter { it.kind == AlertKind.NOW }
         assertEquals(meal.steps.size, now.size)
-        now.zipWithNext().forEach { (a, b) ->
+        now.zipWithNext().forEach { [a, b] ->
             assertTrue(b.atSec - a.atSec >= a.step!!.handsOnSec, "${a.step.id} @${a.atSec} then ${b.step!!.id} @${b.atSec}")
         }
         assertTrue(s.served)
