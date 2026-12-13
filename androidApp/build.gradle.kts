@@ -1,3 +1,4 @@
+import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -19,6 +20,13 @@ dependencies {
     debugImplementation(libs.compose.uiTooling)
 }
 
+// Server address and app key come from local.properties, which git ignores: the app repo is public.
+// The default suits a phone on USB with `adb reverse tcp:8080 tcp:8080`.
+val localProps = Properties().apply {
+    rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
+}
+fun quoted(value: String) = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
 android {
     namespace = "uk.co.undergroundbunker.cookiecrumbles"
     compileSdk {
@@ -33,6 +41,8 @@ android {
         targetSdk = libs.versions.android.targetSdk.get().toInt()
         versionCode = 1
         versionName = "1.0"
+        buildConfigField("String", "SERVER_URL", quoted(localProps.getProperty("cookiecrumbles.serverUrl", "http://localhost:8080")))
+        buildConfigField("String", "APP_KEY", quoted(localProps.getProperty("cookiecrumbles.appKey", "")))
     }
     packaging {
         resources {
@@ -54,5 +64,6 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }

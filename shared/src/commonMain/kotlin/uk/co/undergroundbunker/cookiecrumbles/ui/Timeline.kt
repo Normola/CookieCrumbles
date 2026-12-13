@@ -84,17 +84,16 @@ private fun DrawScope.drawTimeline(state: CookingState, vertical: Boolean, tm: T
         }
 
         // Prep tails first, so blocks sit on top of them.
-        for (ps in plan) {
-            val i = stations.indexOf(ps.step.station).coerceAtLeast(0)
-            val dish = Color(ps.dish.color)
+        for ((val step, val dish, val startSec, val status, val prepAlertSec, val prepReady) in plan) {
+            val i = stations.indexOf(step.station).coerceAtLeast(0)
+            val tint = Color(dish.color)
             val center = i * lane + lane / 2
 
             // Prep tail: dotted line from when you're warned to when the step starts.
-            val alertAt = ps.prepAlertSec
-            if (alertAt != null && ps.status == StepStatus.UP) {
-                val a = pos(alertAt); val b = pos(ps.startSec)
+            if (prepAlertSec != null && status == StepStatus.UP) {
+                val a = pos(prepAlertSec); val b = pos(startSec)
                 drawLine(
-                    dish.copy(alpha = if (ps.prepReady) 0.2f else 0.65f),
+                    tint.copy(alpha = if (prepReady) 0.2f else 0.65f),
                     if (vertical) Offset(center, a) else Offset(a, center),
                     if (vertical) Offset(center, b) else Offset(b, center),
                     strokeWidth = 3.dp.toPx(),
@@ -103,24 +102,24 @@ private fun DrawScope.drawTimeline(state: CookingState, vertical: Boolean, tm: T
             }
         }
 
-        for (ps in plan) {
-            val i = stations.indexOf(ps.step.station).coerceAtLeast(0)
-            val dish = Color(ps.dish.color)
-            val len = max(4.dp.toPx(), ((ps.endSec - ps.startSec) * pps).toFloat() - 2.dp.toPx())
-            val r = if (vertical) Rect(Offset(i * lane + 3.dp.toPx(), pos(ps.startSec)), Size(lane - 6.dp.toPx(), len))
-            else Rect(Offset(pos(ps.startSec), i * lane + 4.dp.toPx()), Size(len, lane - 8.dp.toPx()))
+        for ((val step, val dish, val startSec, val endSec, val status) in plan) {
+            val i = stations.indexOf(step.station).coerceAtLeast(0)
+            val tint = Color(dish.color)
+            val len = max(4.dp.toPx(), ((endSec - startSec) * pps).toFloat() - 2.dp.toPx())
+            val r = if (vertical) Rect(Offset(i * lane + 3.dp.toPx(), pos(startSec)), Size(lane - 6.dp.toPx(), len))
+            else Rect(Offset(pos(startSec), i * lane + 4.dp.toPx()), Size(len, lane - 8.dp.toPx()))
             val corner = CornerRadius(7.dp.toPx())
-            val alpha = if (ps.status == StepStatus.DONE) 0.3f else 1f
+            val alpha = if (status == StepStatus.DONE) 0.3f else 1f
             // Upcoming steps are striped; steps happening now are solid.
-            val upcoming = ps.status == StepStatus.UP
-            if (upcoming) drawStripes(r, corner, dish) else drawRoundRect(dish.copy(alpha = alpha), r.topLeft, r.size, corner)
-            state.hitRects += r to ps.step.id
-            if (state.selected == ps.step.id) {
+            val upcoming = status == StepStatus.UP
+            if (upcoming) drawStripes(r, corner, tint) else drawRoundRect(tint.copy(alpha = alpha), r.topLeft, r.size, corner)
+            state.hitRects += r to step.id
+            if (state.selected == step.id) {
                 val pad = 3.dp.toPx()
                 drawRoundRect(Color.White, r.topLeft - Offset(pad, pad), Size(r.width + 2 * pad, r.height + 2 * pad),
                     CornerRadius(9.dp.toPx()), style = Stroke(3.dp.toPx()))
             }
-            when (ps.status) {
+            when (status) {
                 StepStatus.ACTIVE -> drawRoundRect(Cream, r.topLeft, r.size, corner, style = Stroke(2.dp.toPx()))
                 StepStatus.HOLD, StepStatus.WAITING_ON_PREP -> {
                     val pulse = 0.15f + 0.2f * ((state.frame % 60) / 60f)
@@ -131,7 +130,7 @@ private fun DrawScope.drawTimeline(state: CookingState, vertical: Boolean, tm: T
             }
             if (r.width > 12.dp.toPx() && r.height > 12.dp.toPx()) {
                 val layout = tm.measure(
-                    ps.step.title, if (upcoming) blockStyle.copy(color = Cream) else blockStyle.copy(color = blockStyle.color.copy(alpha = alpha)),
+                    step.title, if (upcoming) blockStyle.copy(color = Cream) else blockStyle.copy(color = blockStyle.color.copy(alpha = alpha)),
                     overflow = TextOverflow.Clip, softWrap = vertical, maxLines = if (vertical) 3 else 1,
                     constraints = Constraints(maxWidth = (r.width - 8.dp.toPx()).toInt().coerceAtLeast(1)),
                 )

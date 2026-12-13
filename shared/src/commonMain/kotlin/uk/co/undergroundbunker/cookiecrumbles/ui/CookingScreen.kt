@@ -95,6 +95,9 @@ private fun LandscapeLayout(state: CookingState, plan: List<PlannedStep>) {
 private fun StatusBar(state: CookingState, narrow: Boolean = false) {
     val s = state.session
     val testControls = @Composable {
+        // Back to the recipe list, but never mid-cook, where a stray tap would lose the session.
+        val leave = state.onLeave
+        if (leave != null && (!s.started || s.served)) Chip("← Recipes", onClick = leave)
         // Test controls: run the meal faster while trying the app out.
         if (s.started && !s.served) {
             Chip(if (state.running) "Pause" else "Resume") { state.togglePause() }
@@ -162,7 +165,9 @@ private fun NextCard(state: CookingState, plan: List<PlannedStep>, modifier: Mod
             val needPrep = p.step.prep != null && !p.prepReady && state.clock >= (p.prepAlertSec ?: Double.MAX_VALUE)
             Card(color, "Up next · " + where, "in ${fmt(p.startSec - state.clock)}", p.step.how, modifier, upcoming = true) {
                 movedNote(p)?.let { CardNote(it) }
-                state.thenStep(plan, p)?.let { CardNote("Then ${fmt(it.startSec - p.startSec)} later: ${it.dish.name} · ${it.step.title.lowercase()}") }
+                state.thenStep(plan, p)?.let { (val startSec, val dish, val step) ->
+                    CardNote("Then ${fmt(startSec - p.startSec)} later: ${dish.name} · ${step.title.lowercase()}")
+                }
                 if (needPrep) CardButton("Ready: ${p.step.prep?.text}") { state.setPrep(p.step.id) }
             }
         }
@@ -256,7 +261,7 @@ private fun PrepRows(state: CookingState, items: List<PlannedStep>, ink: Color) 
 
 @Composable
 private fun AlertOverlay(state: CookingState, alert: uk.co.undergroundbunker.cookiecrumbles.plan.Alert) {
-    val text = alertText(alert)
+    (val small, val big, val sub) = alertText(alert)
     val dish = alert.dish?.let { Color(it.color) } ?: Yolk
     val loud = alert.kind == AlertKind.NOW || alert.kind == AlertKind.SERVE
     LaunchedEffect(alert) {
@@ -275,9 +280,9 @@ private fun AlertOverlay(state: CookingState, alert: uk.co.undergroundbunker.coo
     ) {
         val ink = if (loud) Iron else Cream
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(text.small, color = ink, fontSize = 20.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-            Text(text.big, color = ink, fontSize = 38.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 42.sp, textAlign = TextAlign.Center)
-            Text(text.sub, color = ink, fontSize = 18.sp, textAlign = TextAlign.Center)
+            Text(small, color = ink, fontSize = 20.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+            Text(big, color = ink, fontSize = 38.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 42.sp, textAlign = TextAlign.Center)
+            Text(sub, color = ink, fontSize = 18.sp, textAlign = TextAlign.Center)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 10.dp)) {
                 val id = alert.step?.id
                 val readyBtn = id != null && (alert.kind == AlertKind.PREP || alert.kind == AlertKind.WAIT || (alert.kind == AlertKind.NEXT && alert.prepMissing))
@@ -328,15 +333,15 @@ private fun OnTheHeat(state: CookingState, plan: List<PlannedStep>, modifier: Mo
     if (cooking.isEmpty()) return
     Row(modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
         Text("Cooking:", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(end = 6.dp))
-        for (p in cooking) {
-            val color = Color(p.dish.color)
-            val left = if (p.status == StepStatus.HOLD) "check" else fmt(p.endSec - state.clock)
+        for ((val step, val dish, val status, val endSec) in cooking) {
+            val color = Color(dish.color)
+            val left = if (status == StepStatus.HOLD) "check" else fmt(endSec - state.clock)
             Box(
                 Modifier.padding(end = 6.dp).height(40.dp).background(color, RoundedCornerShape(10.dp))
-                    .then(if (state.selected == p.step.id) Modifier.border(3.dp, Color.White, RoundedCornerShape(10.dp)) else Modifier)
-                    .clickable { state.select(p.step.id) }.padding(horizontal = 10.dp),
+                    .then(if (state.selected == step.id) Modifier.border(3.dp, Color.White, RoundedCornerShape(10.dp)) else Modifier)
+                    .clickable { state.select(step.id) }.padding(horizontal = 10.dp),
                 contentAlignment = Alignment.Center,
-            ) { Text("${p.dish.name} · $left", color = Iron, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+            ) { Text("${dish.name} · $left", color = Iron, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
         }
     }
 }

@@ -24,6 +24,24 @@ Use the run configurations provided by the run widget in your IDE's toolbar. You
 - Android app: `./gradlew :androidApp:assembleDebug`
 - iOS app: open the [/iosApp](./iosApp) directory in Xcode and run it from there.
 
+### Recipe server
+
+The app lists and downloads recipes from the CookieCrumbles recipe server, and saves each one it opens so it can be
+cooked offline. It only reads: recipes are added on the server's management page. Without a server, it still has the
+built-in sample meal and anything saved earlier.
+
+Set the server in `local.properties` (which git ignores):
+
+```properties
+cookiecrumbles.serverUrl=http://localhost:8080
+cookiecrumbles.appKey=the server's APP_KEY
+```
+
+`http://localhost:8080` reaches a server on your computer from a phone plugged in over USB, after
+`adb reverse tcp:8080 tcp:8080` (run it again after each reconnect). Plain `http` is only allowed to localhost; a
+hosted server needs `https`. The app key ends up inside the APK, where anyone can read it, so it only keeps casual
+visitors out of the recipe list.
+
 ### Running tests
 
 Use the run button in your IDE's editor gutter, or run tests using Gradle tasks:

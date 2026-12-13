@@ -15,8 +15,11 @@ import uk.co.undergroundbunker.cookiecrumbles.plan.PlannedStep
 import uk.co.undergroundbunker.cookiecrumbles.plan.StepStatus
 import kotlin.time.TimeSource
 
-/** UI-side wrapper around a [CookingSession]: owns the clock and the alert overlay. */
-class CookingState(val meal: Meal, private val output: AlertOutput) {
+/**
+ * UI-side wrapper around a [CookingSession]: owns the clock and the alert overlay.
+ * [onLeave] goes back to the recipe list; offered before the clock starts and once the meal is served.
+ */
+class CookingState(val meal: Meal, private val output: AlertOutput, val onLeave: (() -> Unit)? = null) {
     val session = CookingSession(meal)
 
     /**
@@ -129,6 +132,6 @@ class CookingState(val meal: Meal, private val output: AlertOutput) {
     /** Before cooking: just the start list. While cooking: prep needed in the next 15 minutes, soonest first. */
     fun prepList(plan: List<PlannedStep>): List<PlannedStep> =
         if (!session.started) plan.filter { it.step in session.setupItems }
-        else plan.filter { it.step.prep != null && it.status == StepStatus.UP && it.startSec - clock <= 900 }
+        else plan.filter { (val step, val status, val startSec) -> step.prep != null && status == StepStatus.UP && startSec - clock <= 900 }
             .sortedBy { it.startSec }
 }

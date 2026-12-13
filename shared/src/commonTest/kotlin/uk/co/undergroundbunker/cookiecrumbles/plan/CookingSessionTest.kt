@@ -134,7 +134,7 @@ class CookingSessionTest {
         val alerts = s.runTo(301)
         assertEquals(StepStatus.DONE, s.statusOf("bacon1"))
         assertEquals(300.0, s.planned("bacon2").startSec)
-        assertTrue(alerts.any { it.kind == AlertKind.NOW && it.step?.id == "bacon2" })
+        assertTrue(alerts.any { (val kind, val step) -> kind == AlertKind.NOW && step?.id == "bacon2" })
         assertEquals(900.0, s.serveAtSec, "bacon wasn't the slowest dish, so serving stays put")
         assertEquals(900.0, s.planned("bacon3").endSec, 0.5, "keep warm stretches instead")
     }
@@ -183,7 +183,7 @@ class CookingSessionTest {
         s.runTo(100)
         val up = s.upcomingAlerts()
         assertEquals(up.sortedBy { it.atSec }, up)
-        assertTrue(up.any { it.kind == AlertKind.PREP && it.step?.id == "eggs0" && it.atSec == 390.0 })
+        assertTrue(up.any { (val kind, val step, val atSec) -> kind == AlertKind.PREP && step?.id == "eggs0" && atSec == 390.0 })
         assertEquals(AlertKind.SERVE, up.last().kind)
     }
 
@@ -218,24 +218,24 @@ class CookingSessionTest {
         assertEquals(660.0, s.planned("eggs1").startSec)
         assertEquals(810.0, s.planned("eggs2").startSec)
         // The bacon makes way: it stays in the pan a little longer before going to the oven.
-        val keepWarm = s.planned("bacon3")
-        assertTrue(keepWarm.nudgeSec > 0)
-        assertEquals("eggs", keepWarm.madeWayFor?.id)
-        assertEquals(keepWarm.startSec, s.planned("bacon2").endSec)
+        (val nudgeSec, val madeWayFor, val startSec) = s.planned("bacon3")
+        assertTrue(nudgeSec > 0)
+        assertEquals("eggs", madeWayFor?.id)
+        assertEquals(startSec, s.planned("bacon2").endSec)
     }
 
     @Test
     fun movedStepsStayWithinWhatTheStepBeforeCanTake() {
         val s = CookingSession(meal)
         val plan = s.snapshot()
-        for (p in plan.filter { it.nudgeSec != 0.0 }) {
-            val i = p.dish.steps.indexOf(p.step)
-            val before = if (i > 0) p.dish.steps[i - 1] else null
-            if (p.nudgeSec > 0 && before != null && before.kind != StepKind.CAN_WAIT) {
-                assertTrue(p.nudgeSec <= before.leewaySec, "${p.step.id} moved ${p.nudgeSec}")
+        for ((val step, val dish, val nudgeSec, val madeWayFor) in plan.filter { it.nudgeSec != 0.0 }) {
+            val i = dish.steps.indexOf(step)
+            val before = if (i > 0) dish.steps[i - 1] else null
+            if (nudgeSec > 0 && before != null && before.kind != StepKind.CAN_WAIT) {
+                assertTrue(nudgeSec <= before.leewaySec, "${step.id} moved $nudgeSec")
             }
-            if (p.nudgeSec < 0) assertTrue(before == null || before.kind == StepKind.CAN_WAIT, "${p.step.id} moved earlier")
-            assertTrue(p.madeWayFor != null, p.step.id)
+            if (nudgeSec < 0) assertTrue(before == null || before.kind == StepKind.CAN_WAIT, "${step.id} moved earlier")
+            assertTrue(madeWayFor != null, step.id)
         }
     }
 
