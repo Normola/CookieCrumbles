@@ -19,19 +19,19 @@ class CookingSessionTest {
 
     private fun session(readyExcept: Set<String> = emptySet(), settings: PlanSettings = PlanSettings()) =
         CookingSession(meal, settings).apply {
-            meal.steps.filter { it.prep != null && it.id !in readyExcept }.forEach { setPrepReady(it.id) }
+            meal.steps.filter { (val id, val prep) -> prep != null && id !in readyExcept }.forEach { setPrepReady(it.id) }
             begin()
         }
 
     @Test
     fun initialPlanFinishesEverythingTogether() {
-        val s = CookingSession(meal)
+        val s = CookingSession(meal, PlanSettings(avoidClashes = false))
         assertEquals(900.0, s.serveAtSec)
         assertEquals(0.0, s.planned("sausage0").startSec)
         assertEquals(480.0, s.planned("beans0").startSec)
         assertEquals(600.0, s.planned("eggs0").startSec)
         assertEquals(720.0, s.planned("toast0").startSec)
-        meal.dishes.forEach { d -> assertEquals(900.0, s.planned(d.steps.last().id).endSec, d.name) }
+        meal.dishes.forEach { (val name, val steps) -> assertEquals(900.0, s.planned(steps.last().id).endSec, name) }
     }
 
     @Test
@@ -54,7 +54,7 @@ class CookingSessionTest {
     fun prepAlertFiresAheadOfStepByLeadPlusMargin() {
         val s = session(readyExcept = setOf("eggs0"))
         val alerts = s.runTo(400)
-        val prep = alerts.single { it.kind == AlertKind.PREP && it.step?.id == "eggs0" }
+        val prep = alerts.single { (val kind, val step) -> kind == AlertKind.PREP && step?.id == "eggs0" }
         assertEquals(600.0 - 180 - 30, prep.atSec) // needed at 600, 3 min to whisk, 30 s extra warning
     }
 
@@ -89,11 +89,11 @@ class CookingSessionTest {
     @Test
     fun heldStepBlocksTheRestOfItsDishUntilDone() {
         val s = session()
-        val alerts = s.runTo(800)
-        assertEquals(780.0, alerts.single { it.kind == AlertKind.HOLD && it.step?.id == "sausage2" }.atSec)
+        val alerts = s.runTo(850) // turned at 500 (moved 20s for the bacon), checked 30s late to make room for the eggs
+        assertEquals(830.0, alerts.single { it.kind == AlertKind.HOLD && it.step?.id == "sausage2" }.atSec)
         assertEquals(StepStatus.HOLD, s.statusOf("sausage2"))
         assertEquals(StepStatus.UP, s.statusOf("sausage3"))
-        s.markDone("sausage2"); s.runTo(801)
+        s.markDone("sausage2"); s.runTo(851)
         assertEquals(StepStatus.ACTIVE, s.statusOf("sausage3"))
     }
 
@@ -102,7 +102,7 @@ class CookingSessionTest {
         val s = session(readyExcept = setOf("eggs0"))
         val alerts = s.runTo(660)
         assertEquals(StepStatus.WAITING_ON_PREP, s.statusOf("eggs0"))
-        assertTrue(alerts.any { it.kind == AlertKind.WAIT && it.step?.id == "eggs0" })
+        assertTrue(alerts.any { (val kind, val step) -> kind == AlertKind.WAIT && step?.id == "eggs0" })
         assertEquals(960.0, s.serveAtSec, 1.0)
         assertTrue(s.planned("toast0").startSec > 720.0, "unstarted dishes slide later")
 
@@ -185,5 +185,74 @@ class CookingSessionTest {
         assertEquals(up.sortedBy { it.atSec }, up)
         assertTrue(up.any { it.kind == AlertKind.PREP && it.step?.id == "eggs0" && it.atSec == 390.0 })
         assertEquals(AlertKind.SERVE, up.last().kind)
+    }
+
+    // ---- clashes ----
+
+    private fun clash(a: PlannedStep, b: PlannedStep) =
+        a.startSec < b.startSec + b.step.handsOnSec && b.startSec < a.startSec + a.step.handsOnSec
+
+    @Test
+    fun theNaturalPlanHasClashes() {
+        val s = CookingSession(meal, PlanSettings(avoidClashes = false))
+        assertTrue(clash(s.planned("bacon3"), s.planned("eggs1"))) // both at 660
+        assertTrue(clash(s.planned("bacon2"), s.planned("sausage2"))) // both at 480
+    }
+
+    @Test
+    fun noTwoHandsOnActionsLandAtOnceAndServingDoesNotMove() {
+        val s = CookingSession(meal)
+        val plan = s.snapshot()
+        for (a in plan) for (b in plan) if (a !== b) assertFalse(clash(a, b), "${a.step.id} @${a.startSec} vs ${b.step.id} @${b.startSec}")
+        assertEquals(900.0, s.serveAtSec)
+        meal.dishes.forEach { d ->
+            val last = s.planned(d.steps.last().id)
+            assertTrue(last.endSec in (900.0 - last.step.leewaySec)..900.0, "${d.name} ends ${last.endSec}")
+        }
+    }
+
+    @Test
+    fun theLeastForgivingStepsKeepTheirTime() {
+        val s = CookingSession(meal)
+        assertEquals(600.0, s.planned("eggs0").startSec)
+        assertEquals(660.0, s.planned("eggs1").startSec)
+        assertEquals(810.0, s.planned("eggs2").startSec)
+        // The bacon makes way: it stays in the pan a little longer before going to the oven.
+        val keepWarm = s.planned("bacon3")
+        assertTrue(keepWarm.nudgeSec > 0)
+        assertEquals("eggs", keepWarm.madeWayFor?.id)
+        assertEquals(keepWarm.startSec, s.planned("bacon2").endSec)
+    }
+
+    @Test
+    fun movedStepsStayWithinWhatTheStepBeforeCanTake() {
+        val s = CookingSession(meal)
+        val plan = s.snapshot()
+        for (p in plan.filter { it.nudgeSec != 0.0 }) {
+            val i = p.dish.steps.indexOf(p.step)
+            val before = if (i > 0) p.dish.steps[i - 1] else null
+            if (p.nudgeSec > 0 && before != null && before.kind != StepKind.CAN_WAIT) {
+                assertTrue(p.nudgeSec <= before.leewaySec, "${p.step.id} moved ${p.nudgeSec}")
+            }
+            if (p.nudgeSec < 0) assertTrue(before == null || before.kind == StepKind.CAN_WAIT, "${p.step.id} moved earlier")
+            assertTrue(p.madeWayFor != null, p.step.id)
+        }
+    }
+
+    @Test
+    fun cookingTheWholeMealNeverCallsTwoStepsAtOnce() {
+        val s = session()
+        val alerts = mutableListOf<Alert>()
+        for (t in 1..1200) {
+            alerts += s.tick(t.toDouble())
+            // The cook taps Done on "until ready" steps as soon as they're checked.
+            s.snapshot().filter { it.status == StepStatus.HOLD }.forEach { s.markDone(it.step.id) }
+        }
+        val now = alerts.filter { it.kind == AlertKind.NOW }
+        assertEquals(meal.steps.size, now.size)
+        now.zipWithNext().forEach { (a, b) ->
+            assertTrue(b.atSec - a.atSec >= a.step!!.handsOnSec, "${a.step.id} @${a.atSec} then ${b.step!!.id} @${b.atSec}")
+        }
+        assertTrue(s.served)
     }
 }

@@ -26,6 +26,13 @@ data class Step(
     /** For UNTIL_READY steps: what "ready" looks like, e.g. "until golden". */
     val cue: String? = null,
     val prep: Prep? = null,
+    /** How long starting this step keeps the cook's hands busy (laying rashers, pouring eggs). */
+    val handsOnSec: Int = 20,
+    /**
+     * How long this step can safely run over: the grill can preheat longer, scrambled eggs can't wait.
+     * For a dish's last step, how long the finished food can sit. Ignored for CAN_WAIT steps, which always can.
+     */
+    val leewaySec: Int = 0,
 )
 
 data class Dish(

@@ -10,6 +10,8 @@ data class PlanSettings(
     val nextWarnSec: Int = 20,
     /** If true, a dish's first step (or a step after a CAN_WAIT step) waits until its prep is ticked. */
     val waitForPrep: Boolean = true,
+    /** Move forgiving steps so two hands-on actions never land at once. */
+    val avoidClashes: Boolean = true,
 )
 
 enum class StepStatus { UP, WAITING_ON_PREP, ACTIVE, HOLD, DONE }
@@ -61,6 +63,10 @@ data class PlannedStep(
     val prepReady: Boolean,
     /** The step's kind as currently planned: a step switched to "until I say" reports UNTIL_READY. */
     val kind: StepKind,
+    /** Seconds this step was moved to avoid a clash: positive is later (the step before runs long), negative earlier. */
+    val nudgeSec: Double = 0.0,
+    /** The dish this step was moved to make room for. */
+    val madeWayFor: Dish? = null,
 )
 
 /** An alert the current plan expects to fire later, for scheduling OS notifications. */
@@ -90,6 +96,9 @@ class CookingSession(val meal: Meal, var settings: PlanSettings = PlanSettings()
         var openEnded = false
         val kind get() = if (openEnded) StepKind.UNTIL_READY else step.kind
         val dur get() = step.durationSec + extraSec
+        /** Clash avoidance: seconds this step's start was moved from its natural place. */
+        var nudge = 0.0
+        var madeWayFor: Dish? = null
         var prepReady = false
         var skipGate = false
         var firedPrep = false
@@ -103,6 +112,7 @@ class CookingSession(val meal: Meal, var settings: PlanSettings = PlanSettings()
         meal.dishes.flatMap { d -> d.steps.mapIndexed { i, s -> Runtime(s, d, i) } }
     private val byId = runtimes.associateBy { it.step.id }
     private val byDish = runtimes.groupBy { it.dish.id }
+    private val lanes: List<List<Runtime>> = meal.dishes.map { byDish.getValue(it.id) }
 
     var nowSec = 0.0
         private set
@@ -197,7 +207,7 @@ class CookingSession(val meal: Meal, var settings: PlanSettings = PlanSettings()
     // ---- queries ----
 
     fun snapshot(): List<PlannedStep> = runtimes.map {
-        PlannedStep(it.step, it.dish, it.start, it.end, status(it), prepAlertAt(it), it.prepReady, it.kind)
+        PlannedStep(it.step, it.dish, it.start, it.end, status(it), prepAlertAt(it), it.prepReady, it.kind, it.nudge, it.madeWayFor)
     }
 
     fun statusOf(stepId: String): StepStatus = status(byId.getValue(stepId))
@@ -220,7 +230,7 @@ class CookingSession(val meal: Meal, var settings: PlanSettings = PlanSettings()
                 out += ScheduledAlert(AlertKind.NOW, r.start, r.step, r.dish)
             }
             if (r.kind == StepKind.UNTIL_READY && !r.firedHold) {
-                out += ScheduledAlert(AlertKind.HOLD, r.start + r.dur, r.step, r.dish)
+                out += ScheduledAlert(AlertKind.HOLD, holdAt(r), r.step, r.dish)
             }
         }
         if (!served) out += ScheduledAlert(AlertKind.SERVE, serveAtSec, null, null)
@@ -260,10 +270,13 @@ class CookingSession(val meal: Meal, var settings: PlanSettings = PlanSettings()
     private fun layout(steps: List<Runtime>) {
         var c = if (steps.first().startedAt == null) serveAtSec - steps.sumOf { it.dur } else nowSec
         steps.forEachIndexed { i, r ->
-            val st = r.startedAt ?: c
+            val st = r.startedAt ?: (c + r.nudge)
+            // The step before runs until this one starts: longer if this one was moved later.
+            if (i > 0) steps[i - 1].let { p -> if (p.doneAt == null) p.end = st }
             r.start = st
             r.end = r.doneAt ?: when (r.kind) {
-                StepKind.UNTIL_READY -> max(st + r.dur, nowSec + EPS)
+                // If the next step was moved later, it starts at its planned time or when the cook says, whichever is later.
+                StepKind.UNTIL_READY -> max(st + r.dur, nowSec + EPS - nextNudge(r))
                 StepKind.CAN_WAIT -> max(st, serveAtSec - after(steps, i))
                 StepKind.FIXED -> st + r.dur
             }
@@ -290,7 +303,6 @@ class CookingSession(val meal: Meal, var settings: PlanSettings = PlanSettings()
         // Before re-planning, so a tick landing just after a dish's start doesn't count that dish as late.
         // Only first steps: later steps chain from their dish's actual progress and are marked after layout.
         markStarted(firstStepsOnly = true)
-        val lanes = meal.dishes.map { byDish.getValue(it.id) }
         val mins = lanes.map { laneMin(it) }
         val need = mins.max()
         if (replan != Replan.NONE) {
@@ -310,9 +322,127 @@ class CookingSession(val meal: Meal, var settings: PlanSettings = PlanSettings()
         } else {
             serveAtSec = max(serveAtSec, need)
         }
-        lanes.forEach(::layout)
+        resolveClashes()
         // And after, for steps the new layout has just made due (e.g. the step after one marked Done).
         markStarted()
+    }
+
+    // ---- clashes ----
+
+    /**
+     * One cook, one pair of hands: when two steps would start within each other's hands-on time,
+     * the less forgiving one keeps its time and the other moves. Moving later lets the step before it
+     * run long (within its leeway); moving earlier needs a keep-warm before it, or starts its dish sooner.
+     * A dish must still finish on time (keep-warms absorb the shift), so serving never moves for this.
+     * Re-run from scratch on every plan; steps that have started are fixed.
+     */
+    private fun resolveClashes() {
+        if (!settings.avoidClashes) {
+            for (r in runtimes) if (r.startedAt == null) { r.nudge = 0.0; r.madeWayFor = null }
+            lanes.forEach(::layout)
+            return
+        }
+        // Classify with the moves already made, so a step moved later isn't mistaken for "due now" at its old time.
+        lanes.forEach(::layout)
+
+        val placed = mutableListOf<Runtime>()
+        val movable = mutableListOf<Runtime>()
+        for (lane in lanes) {
+            for (r in lane) {
+                if (r.startedAt != null) {
+                    if (nowSec < r.start + hands(r)) placed += r // the cook is still busy with it
+                    if (r.doneAt == null && r.kind == StepKind.UNTIL_READY && nowSec >= holdAt(r)) break // held: the rest slides
+                    continue
+                }
+                if (r.index > 0 && lane[r.index - 1].doneAt != null) {
+                    // The cook said the step before is done: this one starts now, never moved.
+                    r.nudge = 0.0; r.madeWayFor = null; placed += r; continue
+                }
+                if (r.index > 0 && lane[r.index - 1].let { it.startedAt != null && it.kind == StepKind.UNTIL_READY }) {
+                    // Its "until ready" step is cooking and was told to run long: keep the move, or it would drift with the clock.
+                    placed += r; continue
+                }
+                if (r.start <= nowSec + 1) {
+                    if (started && nowSec >= r.start + 1) break // waiting on prep: the rest of this dish slides, leave it alone
+                    placed += r; continue // due this second: fixed
+                }
+                movable += r
+            }
+        }
+        val previous = movable.associateWith { it.nudge to it.madeWayFor }
+        for (r in movable) { r.nudge = 0.0; r.madeWayFor = null }
+        lanes.forEach(::layout)
+        movable.sortWith(compareBy({ flex(it) }, { it.start }))
+
+        for (r in movable) {
+            val lane = byDish.getValue(r.dish.id)
+            val baseClashes = clashes(lane, placed)
+            val lateBase = lateness(lane)
+            val earlyBase = earliness(lane)
+            val blocker = placed.firstOrNull { it.dish != r.dish && overlap(it, r) }?.dish
+            var ok = false
+            for (d in candidates) {
+                r.nudge = d.toDouble()
+                layout(lane)
+                if (feasible(r, lane, lateBase, earlyBase) && clashes(lane, placed + r) == baseClashes) { ok = true; break }
+            }
+            if (!ok) {
+                // Nothing works: keep the last move (or none) and let the cook see "then…".
+                val (n, why) = previous.getValue(r)
+                r.nudge = n; r.madeWayFor = why; layout(lane)
+            } else if (r.nudge != 0.0) r.madeWayFor = blocker
+            placed += r
+        }
+    }
+
+    /** How much later than planned the step after [r] was moved (only later moves let [r] run long). */
+    private fun nextNudge(r: Runtime): Double =
+        byDish.getValue(r.dish.id).getOrNull(r.index + 1)?.takeIf { it.startedAt == null }?.nudge?.coerceAtLeast(0.0) ?: 0.0
+
+    /** When an UNTIL_READY step asks "is it ready?": its estimate, plus any time it's running long to make room. */
+    private fun holdAt(r: Runtime) = r.start + r.dur + nextNudge(r)
+
+    private fun hands(r: Runtime) = max(1, r.step.handsOnSec).toDouble()
+
+    private fun overlap(a: Runtime, b: Runtime) = a.start < b.start + hands(b) && b.start < a.start + hands(a)
+
+    /** Clashing pairs among [set] that involve [lane]. */
+    private fun clashes(lane: List<Runtime>, set: List<Runtime>): Int {
+        var n = 0
+        for (a in set) if (a.dish == lane.first().dish) for (b in set) if (a !== b && (b.dish != a.dish || b.index > a.index) && overlap(a, b)) n++
+        return n
+    }
+
+    /** How easily a step can move; the least forgiving are placed first and keep their time. */
+    private fun flex(r: Runtime): Int {
+        val lane = byDish.getValue(r.dish.id)
+        // Moving a step shifts the rest of its dish too, until a keep-warm absorbs it; with none, only the end's leeway.
+        val absorb = if (lane.drop(r.index).any { it.kind == StepKind.CAN_WAIT }) BIG else lane.last().step.leewaySec
+        if (r.index == 0) return absorb
+        val p = lane[r.index - 1]
+        return minOf(absorb, when {
+            p.doneAt != null -> 0
+            p.kind == StepKind.CAN_WAIT -> BIG
+            else -> p.step.leewaySec
+        })
+    }
+
+    private fun lastEnd(lane: List<Runtime>) = lane.last().let { if (it.kind == StepKind.CAN_WAIT) max(it.start, serveAtSec) else it.end }
+    private fun lateness(lane: List<Runtime>) = max(0.0, lastEnd(lane) - serveAtSec)
+    private fun earliness(lane: List<Runtime>) = if (lane.last().kind == StepKind.CAN_WAIT) 0.0 else max(0.0, serveAtSec - lastEnd(lane))
+
+    private fun feasible(r: Runtime, lane: List<Runtime>, lateBase: Double, earlyBase: Double): Boolean {
+        if (r.start < nowSec + 1) return false
+        if (r.nudge == 0.0) return true
+        if (r.index > 0) {
+            val p = lane[r.index - 1]
+            if (p.doneAt != null) return false
+            if (r.nudge > 0 && p.kind != StepKind.CAN_WAIT && r.nudge > p.step.leewaySec) return false
+            if (r.nudge < 0 && (p.kind != StepKind.CAN_WAIT || r.start < p.start)) return false
+        }
+        if (lateness(lane) > lateBase + EPS) return false
+        val early = earliness(lane)
+        return early <= earlyBase + EPS || early <= lane.last().step.leewaySec + EPS
     }
 
     private fun status(r: Runtime): StepStatus = when {
@@ -320,7 +450,7 @@ class CookingSession(val meal: Meal, var settings: PlanSettings = PlanSettings()
         r.startedAt == null -> StepStatus.WAITING_ON_PREP
         r.doneAt != null -> StepStatus.DONE
         r.kind == StepKind.UNTIL_READY -> when {
-            nowSec >= r.start + r.dur -> StepStatus.HOLD
+            nowSec >= holdAt(r) -> StepStatus.HOLD
             else -> StepStatus.ACTIVE
         }
         nowSec >= r.end -> StepStatus.DONE
@@ -379,5 +509,9 @@ class CookingSession(val meal: Meal, var settings: PlanSettings = PlanSettings()
 
     private companion object {
         const val EPS = 0.01
+        const val BIG = 1_000_000
+        const val MAX_NUDGE = 180
+        /** Shifts to try, nearest first; later before earlier ("let it go long"). */
+        val candidates: List<Int> = listOf(0) + (5..MAX_NUDGE step 5).flatMap { listOf(it, -it) }
     }
 }

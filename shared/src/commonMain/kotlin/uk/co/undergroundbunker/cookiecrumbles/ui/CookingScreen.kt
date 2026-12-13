@@ -152,15 +152,17 @@ private fun NextCard(state: CookingState, plan: List<PlannedStep>, modifier: Mod
     val color = Color(p.dish.color)
     val where = "${p.dish.name} · ${p.step.station}"
     when (p.status) {
-        StepStatus.WAITING_ON_PREP -> Card(color, where, "do now · waiting on you", "Prep: ${p.step.prep?.text}", modifier, urgent = true) {
+        StepStatus.WAITING_ON_PREP -> Card(color, "Do now · $where", null, "Prep: ${p.step.prep?.text}", modifier, urgent = true) {
             CardButton("It's ready ✓") { state.setPrep(p.step.id) }
         }
-        StepStatus.HOLD -> Card(color, where, "do now · check", "Is it ${p.step.cue?.removePrefix("until ")}?", modifier, urgent = true) {
+        StepStatus.HOLD -> Card(color, "Check now · $where", null, "Is it ${p.step.cue?.removePrefix("until ")}?", modifier, urgent = true) {
             CardButton("Done") { state.done(p.step.id) }
         }
         else -> {
             val needPrep = p.step.prep != null && !p.prepReady && state.clock >= (p.prepAlertSec ?: Double.MAX_VALUE)
             Card(color, "Up next · " + where, "in ${fmt(p.startSec - state.clock)}", p.step.how, modifier, upcoming = true) {
+                movedNote(p)?.let { CardNote(it) }
+                state.thenStep(plan, p)?.let { CardNote("Then ${fmt(it.startSec - p.startSec)} later: ${it.dish.name} · ${it.step.title.lowercase()}") }
                 if (needPrep) CardButton("Ready: ${p.step.prep?.text}") { state.setPrep(p.step.id) }
             }
         }
@@ -377,4 +379,21 @@ private fun AdjustButton(label: String, bg: Color, fg: Color, modifier: Modifier
         shape = RoundedCornerShape(12.dp),
         colors = ButtonDefaults.buttonColors(containerColor = bg, contentColor = fg),
     ) { Text(label, fontSize = 17.sp, fontWeight = FontWeight.Bold) }
+}
+
+@Composable
+private fun CardNote(text: String) {
+    Text(text, color = Cream, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp))
+}
+
+/** Why a step isn't at its natural time: it made room for another dish. */
+private fun movedNote(p: PlannedStep): String? {
+    val other = p.madeWayFor ?: return null
+    val n = p.nudgeSec
+    if (kotlin.math.abs(n) < 1) return null
+    if (n < 0) return "Starting ${fmt(-n)} early to leave room for the ${other.name.lowercase()}"
+    val i = p.dish.steps.indexOf(p.step)
+    val before = p.dish.steps.getOrNull(i - 1)
+    val waiting = if (before != null) "${before.title.lowercase()} runs ${fmt(n)} longer" else "starting ${fmt(n)} later"
+    return "${other.name} first: ${waiting}"
 }

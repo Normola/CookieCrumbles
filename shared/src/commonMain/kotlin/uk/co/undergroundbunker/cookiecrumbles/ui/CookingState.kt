@@ -121,6 +121,11 @@ class CookingState(val meal: Meal, private val output: AlertOutput) {
         plan.firstOrNull { it.status == StepStatus.WAITING_ON_PREP || it.status == StepStatus.HOLD }
             ?: plan.filter { it.status == StepStatus.UP }.minByOrNull { it.startSec }
 
+    /** The step after [p], if it's close enough that the cook should know it's coming straight after. */
+    fun thenStep(plan: List<PlannedStep>, p: PlannedStep): PlannedStep? =
+        plan.filter { it !== p && it.status == StepStatus.UP && it.startSec >= p.startSec && it.startSec - p.startSec <= 90 }
+            .minByOrNull { it.startSec }
+
     /** Before cooking: just the start list. While cooking: prep needed in the next 15 minutes, soonest first. */
     fun prepList(plan: List<PlannedStep>): List<PlannedStep> =
         if (!session.started) plan.filter { it.step in session.setupItems }
