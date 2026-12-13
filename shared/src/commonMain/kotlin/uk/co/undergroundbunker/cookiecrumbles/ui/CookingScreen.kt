@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -266,7 +268,7 @@ private fun AlertOverlay(state: CookingState, alert: uk.co.undergroundbunker.coo
     Box(
         Modifier.fillMaxSize().background(if (loud) dish else Iron)
             .border(14.dp, if (loud) Cream else dish).clickable(enabled = false) {}
-            .windowInsetsPadding(WindowInsets.safeDrawing).padding(24.dp),
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical)).padding(24.dp),
         contentAlignment = Alignment.Center,
     ) {
         val ink = if (loud) Iron else Cream
@@ -348,7 +350,7 @@ private fun AdjustPanel(state: CookingState, p: PlannedStep) {
                 .background(Iron2, RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
                 .border(3.dp, color, RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
                 .clickable(enabled = false) {}
-                .windowInsetsPadding(WindowInsets.safeDrawing).padding(16.dp),
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text("${p.dish.name} · ${p.step.station}", color = color, fontSize = 14.sp, fontWeight = FontWeight.Bold)
