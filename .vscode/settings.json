@@ -1,0 +1,11 @@
+{
+  // The Java extensions don't understand Kotlin Multiplatform, and their background
+  // Gradle imports compete with real builds for the same locks. Build from the terminal instead.
+  "java.import.gradle.enabled": false,
+  "gradle.autoDetect": "off",
+  "files.exclude": {
+    "**/build": true,
+    "**/.gradle": true,
+    "**/.kotlin": true
+  }
+}

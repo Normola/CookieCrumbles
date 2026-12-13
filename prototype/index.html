@@ -1,0 +1,554 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Swim lane cooking prototype</title>
+<meta name="claude:search" content="A clickable prototype of a cooking timer that shows a multi-dish meal as horizontal swim lanes scrolling past a fixed now line, by dish or by cooking station. Prep-aware alerts warn well ahead of each step with sounds, speech, vibration and full-screen flashes. A before-you-begin checklist starts the clock, unticked prep can hold a dish back, and the plan re-flows so everything finishes together. Includes a mise en place checklist, hold-until-done steps, speed controls and an alert log. Phone mock-ups compare a portrait layout with vertical station columns and a bottom sheet against a landscape layout with horizontal lanes and a side panel. Sample meal is a breakfast fry-up.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..800&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#121010);--ink:light-dark(#1d1a17,#f2ece3);--mute:light-dark(#6b625a,#a99f94);--panel:light-dark(#f6f2ec,#1e1a17);--line:light-dark(#e3dbd0,#36302a);--iron:#1c1916;--iron2:#28231f;--cream:#f4ede2;--yolk:#ffc93c;--tom:#e2412f}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 Archivo,system-ui,sans-serif;overflow-x:clip}
+button,input{font:inherit}
+button{cursor:pointer;border:0;border-radius:10px;min-height:44px;padding:0 14px;font-weight:600}
+button:focus-visible,input:focus-visible{outline:3px solid var(--yolk);outline-offset:2px}
+.top{background:var(--iron);color:var(--cream);padding:16px max(16px,4vw) 18px}
+.head{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:end;justify-content:space-between;max-width:1240px;margin:0 auto}
+h1{font-size:clamp(30px,5vw,46px);line-height:1.05;margin:0;font-weight:800;font-stretch:115%}
+.sub{color:#b9ae9f;margin:4px 0 0;font-size:15px}
+.serve{text-align:right}
+.serve b{display:block;font-size:clamp(32px,6vw,52px);line-height:1;font-weight:800;font-stretch:112%;color:var(--yolk);font-variant-numeric:tabular-nums}
+.serve span{font-size:14px;color:#b9ae9f}
+.ctrl{display:flex;flex-wrap:wrap;gap:8px;max-width:1240px;margin:14px auto 12px;align-items:center}
+.ctrl button{background:var(--iron2);color:var(--cream)}
+.ctrl button[aria-pressed=true]{background:var(--cream);color:var(--iron)}
+#play{background:var(--yolk);color:var(--iron);min-width:150px;font-weight:800}
+.seg{display:flex;gap:2px;background:var(--iron2);border-radius:12px;padding:2px}
+.seg button{background:transparent;min-height:40px;padding:0 11px}
+.ctrl .gap{flex:1}
+.lanes{max-width:1240px;margin:0 auto;position:relative;border-radius:12px;background:#15120f;overflow:hidden}
+.lane{display:grid;grid-template-columns:86px minmax(0,1fr);border-top:1px solid #2c2622}
+.lane>div:first-child{padding:6px 8px;font-size:13px;font-weight:700;line-height:1.2;display:flex;align-items:center;gap:6px;background:#1f1b18}
+.lane>div:first-child i{width:10px;height:10px;border-radius:3px;flex:none}
+.track{position:relative;height:58px;overflow:hidden}
+.ruler{height:26px;border-top:0}
+.ruler .track{height:26px}
+.tick{position:absolute;top:0;bottom:0;border-left:1px solid #3a332d;font-size:13px;color:#8d8276;padding-left:4px;line-height:26px;font-variant-numeric:tabular-nums}
+.blk{position:absolute;top:7px;bottom:7px;border-radius:8px;background:var(--c);color:#1c1916;padding:4px 7px;overflow:hidden;white-space:nowrap;font-size:13px;line-height:1.25;box-shadow:inset 0 -3px 0 rgb(0 0 0/.18)}
+.blk b{display:block;overflow:hidden;text-overflow:ellipsis;font-weight:700}
+.blk span{opacity:.75}
+.blk.done{opacity:.32}
+.blk.act{outline:3px solid var(--cream)}
+.setup{max-width:1240px;margin:0 auto 12px;background:var(--iron2);border-radius:12px;padding:14px 16px;color:var(--cream)}
+.setup h2{margin:0 0 2px;font-size:20px}
+.setup>p{margin:0 0 6px;color:#b9ae9f;font-size:15px}
+.setup .prep{border-color:#3a332d}.setup .prep button{color:var(--cream)}.setup .cd{color:#b9ae9f}.setup .prep.ok b{color:#8d8276}
+.blk.wait::after{content:"needs prep";position:absolute;right:6px;bottom:3px;font-size:13px;opacity:.75}
+.blk.hold,.blk.wait{background:repeating-linear-gradient(135deg,var(--c) 0 10px,#fff6 10px 20px);outline:3px solid var(--yolk);animation:pulse 1s ease-in-out infinite}
+.blk.u:not(.done)::after{content:"until ready";position:absolute;right:6px;bottom:3px;font-size:13px;opacity:.6}
+.tail{position:absolute;top:22px;height:14px;border-radius:7px 0 0 7px;background:repeating-linear-gradient(90deg,var(--c) 0 3px,transparent 3px 7px);opacity:.55}
+.tail::before{content:"";position:absolute;left:-2px;top:-4px;width:6px;height:22px;border-radius:3px;background:var(--c)}
+.tail.ok{opacity:.22}
+.nowline{position:absolute;top:0;bottom:0;width:3px;background:var(--yolk);left:calc(86px + (100% - 86px)*.15);z-index:3;pointer-events:none;box-shadow:0 0 0 1px #0006}
+.nowline::before{content:"now";position:absolute;top:2px;left:6px;font-size:13px;font-weight:800;color:var(--yolk)}
+@keyframes pulse{50%{filter:brightness(1.25)}}
+.legend{max-width:1240px;margin:10px auto 0;font-size:14px;color:#b9ae9f;display:flex;flex-wrap:wrap;gap:4px 18px}
+.legend em{font-style:normal;color:var(--cream)}
+main{max-width:1240px;margin:0 auto;padding:22px max(16px,4vw) 40px;display:grid;gap:22px;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr))}
+h2{font-size:22px;margin:0 0 10px;font-weight:800;font-stretch:110%}
+section>p.hint{margin:-6px 0 12px;color:var(--mute);font-size:14px}
+.card{border-radius:12px;background:var(--panel);padding:12px 14px;margin-bottom:10px;border-left:8px solid var(--c)}
+.card .row{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.card p{margin:4px 0 8px;font-size:17px;font-weight:600}
+.card .st{color:var(--mute);font-size:14px}
+.card.hold{background:light-dark(#fff3cf,#3a2f12)}
+.card button{background:var(--ink);color:var(--bg);min-width:110px}
+.card.hold button{background:var(--tom);color:#fff}
+.bar{height:8px;background:var(--line);border-radius:4px;overflow:hidden;margin-bottom:4px}
+.bar i{display:block;height:100%;background:var(--c)}
+.cd{font-variant-numeric:tabular-nums;color:var(--mute);font-size:14px}
+.prep{display:grid;grid-template-columns:44px minmax(0,1fr);gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+.prep button{width:44px;padding:0;border-radius:50%;background:transparent;border:3px solid var(--c);color:var(--ink);font-size:20px}
+.prep button[aria-pressed=true]{background:var(--c);color:#1c1916}
+.prep b{display:block;font-size:16px}
+.prep.due:not(.ok) b{color:var(--tom)}
+.prep.ok b{text-decoration:line-through;color:var(--mute)}
+.empty{color:var(--mute);font-size:15px}
+.log{list-style:none;margin:0;padding:0;font-size:14px}
+.log li{display:grid;grid-template-columns:52px 70px minmax(0,1fr);gap:8px;padding:6px 0;border-bottom:1px solid var(--line)}
+.log .k{font-weight:700}
+.log .t{font-variant-numeric:tabular-nums;color:var(--mute)}
+.opts label{display:flex;gap:10px;align-items:center;min-height:40px}
+.opts input[type=checkbox]{width:22px;height:22px;accent-color:var(--tom)}
+.opts input[type=range]{width:100%;accent-color:var(--tom)}
+.opts .rng{margin-top:10px}
+.opts .rng div{display:flex;justify-content:space-between;font-size:15px}
+.opts button{background:var(--panel);color:var(--ink);border:1px solid var(--line);margin-top:10px}
+.note{font-size:14px;color:var(--mute);grid-column:1/-1;margin:0}
+#flash{position:fixed;inset:0;z-index:50;display:none;place-items:center;padding:24px;background:var(--iron);color:var(--cream);border:14px solid var(--c);text-align:center}
+#flash.on{display:grid}
+#flash.now{background:var(--c);color:#1c1916;border-color:var(--cream)}
+#flash small{display:block;font-size:20px;font-weight:700;margin-bottom:10px}
+#flash strong{display:block;font-size:clamp(30px,7vw,60px);line-height:1.08;font-weight:800;font-stretch:108%;max-width:18ch;margin:0 auto}
+#flash p{font-size:clamp(17px,2.6vw,22px);max-width:34ch;margin:14px auto 22px}
+#flash .acts{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+#flash button{min-height:56px;min-width:150px;font-size:18px;background:var(--cream);color:var(--iron)}
+#flash.now button{background:var(--iron);color:var(--cream)}
+#phone{display:flex;justify-content:center;padding:4px 0}
+#phone[hidden]{display:none}
+.dev{background:#0b0a09;border-radius:40px;padding:11px;box-shadow:0 0 0 2px #3a332d,0 18px 40px #0009}
+.dev.p{width:min(390px,100%)}.dev.l{width:min(880px,100%)}
+.scr{position:relative;overflow:hidden;border-radius:30px;background:#14110f;color:var(--cream);display:grid}
+.dev.p .scr{aspect-ratio:390/800;grid-template-rows:auto auto minmax(0,1fr)}
+.dev.l .scr{aspect-ratio:880/400;grid-template-columns:minmax(0,1fr) 240px}
+.pbar{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:14px 16px 8px}
+.pbar b{font-size:30px;color:var(--yolk);font-weight:800;font-variant-numeric:tabular-nums;line-height:1}
+.pbar span{font-size:13px;color:#b9ae9f;text-align:right}
+.next{margin:0 10px 10px;border-radius:14px;background:var(--c);color:#1c1916;padding:9px 12px 10px}
+.next small{font-size:13px;font-weight:700;display:flex;justify-content:space-between;gap:8px}
+.next strong{display:block;font-size:19px;line-height:1.2;margin:3px 0 0}
+.next button{margin-top:8px;min-height:44px;background:#1c1916;color:var(--cream);width:100%}
+.next.wait,.next.hold{background:repeating-linear-gradient(135deg,var(--c) 0 12px,#fff8 12px 24px)}
+.vt,.ht{position:relative;overflow:hidden;border-top:1px solid #2c2622}
+.vt{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr)}
+.ht{display:grid;grid-auto-rows:minmax(0,1fr);border-top:0}
+.col,.row{position:relative;border-left:1px solid #2c2622}
+.row{border-left:0;border-top:1px solid #2c2622}
+.col>i,.row>i{position:absolute;z-index:2;background:#1f1b18;font-style:normal;font-size:13px;font-weight:700}
+.col>i{top:0;left:0;right:0;height:24px;line-height:24px;text-align:center}
+.row>i{left:0;top:0;bottom:0;width:58px;display:flex;align-items:center;padding-left:6px}
+.tr{position:absolute;overflow:hidden}
+.col .tr{left:0;right:0;top:24px;bottom:0}.row .tr{left:58px;right:0;top:0;bottom:0}
+.pb{position:absolute;border-radius:7px;background:var(--c);color:#1c1916;font-size:13px;line-height:1.15;padding:3px 4px;overflow:hidden;box-shadow:inset 0 -3px 0 rgb(0 0 0/.18)}
+.col .pb{left:3px;right:3px}.row .pb{top:4px;bottom:4px;white-space:nowrap}
+.pb.done{opacity:.3}.pb.act{outline:2px solid var(--cream)}
+.pb.hold,.pb.wait{background:repeating-linear-gradient(135deg,var(--c) 0 8px,#fff6 8px 16px);outline:2px solid var(--yolk)}
+.pt{position:absolute;opacity:.6}
+.col .pt{left:50%;width:4px;margin-left:-2px;background:repeating-linear-gradient(180deg,var(--c) 0 3px,transparent 3px 7px)}
+.row .pt{top:50%;height:4px;margin-top:-2px;background:repeating-linear-gradient(90deg,var(--c) 0 3px,transparent 3px 7px)}
+.pnow{position:absolute;z-index:3;background:var(--yolk);pointer-events:none;box-shadow:0 0 0 1px #0006}
+.vt .pnow{left:0;right:0;height:3px}.ht .pnow{top:0;bottom:0;width:3px}
+.sheet{position:absolute;left:0;right:0;bottom:0;z-index:4;background:var(--cream);color:#1c1916;border-radius:20px 20px 0 0;padding:10px 14px 12px;box-shadow:0 -8px 24px #0009;max-height:62%;overflow:auto}
+.sheet>button{position:relative;width:100%;background:transparent;color:inherit;display:flex;justify-content:space-between;align-items:center;padding:0}
+.sheet>button::before{content:"";position:absolute;left:50%;top:-6px;width:40px;height:4px;margin-left:-20px;border-radius:2px;background:#0003}
+.sheet .prep{border-color:#e3dbd0}.sheet .prep button{color:#1c1916}.sheet .cd{color:#6b625a}.sheet .prep.due:not(.ok) b{color:#b3261e}
+.side{display:flex;flex-direction:column;min-height:0;overflow:hidden;border-left:1px solid #2c2622}
+.side .list{overflow:auto;padding:0 10px 10px}.side .list h2{font-size:17px;margin:2px 0 0}
+.side .prep{border-color:#2c2622}.side .prep button{color:var(--cream)}.side .cd{color:#b9ae9f}.side .prep b{font-size:15px}
+.scr #flash{position:absolute;border-width:8px;padding:14px}
+.scr #flash small{font-size:15px}.scr #flash strong{font-size:26px}.scr #flash p{font-size:15px;margin:10px auto 14px}
+.scr #flash button{min-width:110px;min-height:48px;font-size:16px}
+@media (prefers-reduced-motion:reduce){.blk.hold,.blk.wait{animation:none}}
+@media (max-width:600px){.lane{grid-template-columns:64px minmax(0,1fr)}.nowline{left:calc(64px + (100% - 64px)*.15)}.lane>div:first-child{font-size:13px;padding:4px 5px}.lane>div:first-child i{display:none}.serve{text-align:left}}
+</style>
+</head>
+<body>
+<div class="top">
+  <div class="head">
+    <div>
+      <h1>Fry-up for four</h1>
+      <p class="sub">Sample recipe. Every dish is scheduled backwards so it all finishes together.</p>
+    </div>
+    <div class="serve"><b id="serve">17:00</b><span id="clock">Starts in 1:30</span></div>
+  </div>
+  <div class="ctrl">
+    <button id="play">Start cooking</button>
+    <div class="seg" id="speed" role="group" aria-label="Speed">
+      <button data-v="1">1×</button><button data-v="10" aria-pressed="true">10×</button><button data-v="30">30×</button><button data-v="60">60×</button>
+    </div>
+    <button id="skip">+1 min</button>
+    <button id="reset">Restart</button>
+    <span class="gap"></span>
+    <div class="seg" id="layout" role="group" aria-label="Layout">
+      <button data-v="full" aria-pressed="true">Wide</button><button data-v="portrait">Portrait</button><button data-v="landscape">Landscape</button>
+    </div>
+    <div class="seg" id="view" role="group" aria-label="Lanes">
+      <button data-v="station" aria-pressed="true">By station</button><button data-v="dish">By dish</button>
+    </div>
+    <div class="seg" id="zoom" role="group" aria-label="Look-ahead">
+      <button data-v="300">5 min</button><button data-v="600" aria-pressed="true">10 min</button><button data-v="1200">20 min</button>
+    </div>
+  </div>
+  <div class="setup" id="setup"></div>
+  <div class="lanes" id="lanes"></div>
+  <div id="phone" hidden></div>
+  <div class="legend">
+    <span><em>Solid block</em> = cooking step</span>
+    <span><em>Dotted tail</em> = prep lead time; the flag is when you're warned</span>
+    <span><em>Striped and pulsing</em> = waiting for you: tap Done, or tick its prep</span>
+    <span><em>Done early</em> re-plans: serve time moves up, unstarted dishes slide, keep-warm steps stretch</span>
+  </div>
+</div>
+
+<main>
+  <section>
+    <h2>On the heat now</h2>
+    <div id="nowp"></div>
+  </section>
+  <section>
+    <h2>Get ready</h2>
+    <p class="hint">Prep for the next 15 minutes. Tick an item when it's done; unticked items get mentioned again in the 'next up' alert.</p>
+    <div id="prepp"></div>
+  </section>
+  <section>
+    <h2>Alert log</h2>
+    <ul class="log" id="log"><li class="empty" style="display:block">No alerts yet. Press Start cooking.</li></ul>
+  </section>
+  <section class="opts">
+    <h2>Alerts</h2>
+    <label><input type="checkbox" id="o-sound" checked> Distinct sounds (prep, next, now, check)</label>
+    <label><input type="checkbox" id="o-voice" checked> Spoken voice</label>
+    <label><input type="checkbox" id="o-vib" checked> Vibration (Android Chrome only)</label>
+    <label><input type="checkbox" id="o-flash" checked> Full-screen flash</label>
+    <label><input type="checkbox" id="o-wait" checked> Wait for my prep ticks before starting a dish</label>
+    <div class="rng"><div><span>Extra warning before prep</span><b id="v-margin">30 s</b></div><input type="range" id="margin" min="0" max="180" step="15" value="30"></div>
+    <div class="rng"><div><span>'Next up' warning</span><b id="v-next">20 s</b></div><input type="range" id="next" min="10" max="60" step="5" value="20"></div>
+    <button id="test">Test the four alert sounds</button>
+  </section>
+  <p class="note">Times are in cooking-clock seconds, so at 10× a 3-minute warning arrives 18 real seconds ahead. Each prep alert fires at <i>step start − prep time − extra warning</i>.</p>
+</main>
+
+<div id="flash" role="alertdialog" aria-live="assertive"></div>
+
+<script>
+{
+const DISHES=[
+ {k:'sausage',n:'Sausages',c:'#d9614a',steps:[
+  {t:'Preheat grill',how:'Turn the grill on high',st:'Grill',d:180,prep:{txt:'Line the grill tray with foil',lead:60}},
+  {t:'Grill side 1',how:'Put 8 sausages under the grill',st:'Grill',d:300,prep:{txt:'Take sausages out of the pack and prick them',lead:90}},
+  {t:'Turn & brown',how:'Turn the sausages over',st:'Grill',d:300,u:true,cue:'until browned all over',prep:{txt:'Tongs within reach',lead:20}},
+  {t:'Keep warm',how:'Move the sausages to the warm oven',st:'Oven',d:120,flex:true}]},
+ {k:'bacon',n:'Bacon',c:'#ee9a96',steps:[
+  {t:'Heat pan',how:'Frying pan on medium-high with 1 tsp oil',st:'Pan 1',d:90,prep:{txt:'Frying pan out, oil ready',lead:30}},
+  {t:'Fry side 1',how:'Lay 8 rashers in the pan, not overlapping',st:'Pan 1',d:240,prep:{txt:'Separate 8 rashers of bacon',lead:60}},
+  {t:'Flip',how:'Flip the bacon',st:'Pan 1',d:180},
+  {t:'Keep warm',how:'Move the bacon to the warm oven',st:'Oven',d:240,flex:true,prep:{txt:'Oven on low (90°C) with a plate inside',lead:300}}]},
+ {k:'beans',n:'Beans',c:'#f08a2c',steps:[
+  {t:'Heat beans',how:'Tip the beans into a small pan on low',st:'Small pan',d:240,prep:{txt:'Open 2 tins of beans',lead:60}},
+  {t:'Keep hot',how:'Stir the beans and keep on low',st:'Small pan',d:180,flex:true}]},
+ {k:'eggs',n:'Eggs',c:'#f7cd3a',steps:[
+  {t:'Melt butter',how:'Knob of butter in the non-stick pan, medium-low',st:'Pan 2',d:60,prep:{txt:'Whisk 8 eggs with 4 tbsp milk and a pinch of salt',lead:180}},
+  {t:'Pour & stir',how:'Pour in the eggs and stir slowly',st:'Pan 2',d:150,prep:{txt:'Spatula next to the pan',lead:15}},
+  {t:'Finish',how:'Keep folding gently',st:'Pan 2',d:90,u:true,cue:'until just set and still glossy'}]},
+ {k:'toast',n:'Toast',c:'#c49a64',steps:[
+  {t:'Toast',how:'Press the toaster down',st:'Toaster',d:150,u:true,cue:'until golden',prep:{txt:'4 slices of bread in the toaster',lead:30}},
+  {t:'Butter',how:'Butter the toast',st:'Counter',d:30,prep:{txt:'Butter out of the fridge to soften',lead:600}}]}
+];
+const STATIONS=['Grill','Pan 1','Pan 2','Small pan','Toaster','Oven','Counter'];
+const STEPS=[];
+DISHES.forEach(d=>d.steps.forEach((s,i)=>{s.id=d.k+i;s.i=i;s.dish=d;s.f={};STEPS.push(s)}));
+const total=d=>d.steps.reduce((a,s)=>a+s.d,0);
+const SERVE=Math.max(...DISHES.map(total));
+DISHES.forEach(d=>d.start0=SERVE-total(d));
+const START=0;
+let now=START,speed=10,playing=false,started=false,view='station',win=600,last=performance.now(),margin=30,nextW=20,served=false,log=[],ctx=null;
+const $=id=>document.getElementById(id);
+
+const fmt=t=>{const s=Math.round(Math.abs(t));return(t<0?'−':'')+Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
+const spoken=t=>{t=Math.round(t);if(t>=90)return Math.round(t/60)+' minutes';if(t>=60)return 'about a minute';return t+' seconds'};
+const alertAt=s=>s.start-s.prep.lead-margin;
+
+/* Re-planning: S is the serve time everything aims at.
+   A dish that hasn't started is scheduled backwards from S.
+   A dish that has started is chained from its actual start (food can't be paused),
+   except 'flex' steps (keep warm), which stretch to reach S.
+   S is pushed later whenever any dish can't make it (held steps),
+   and pulled as early as possible whenever a step is marked Done. */
+let S=SERVE,replan=false;
+const after=(d,i)=>d.steps.slice(i+1).reduce((a,s)=>a+s.d,0);
+function laneMin(d){
+ if(d.steps[0].at==null)return now+total(d);
+ let c=now;
+ for(const s of d.steps){
+  if(s.at!=null)c=s.u?(s.doneAt!=null?s.doneAt:Math.max(s.at+s.d,now+.01)):s.flex?Math.max(s.at,now):s.at+s.d;
+  else if(!s.flex)c+=s.d}
+ return c;
+}
+function layout(d){
+ let c=d.steps[0].at==null?S-total(d):now;
+ d.steps.forEach((s,i)=>{
+  const st=s.at!=null?s.at:c;
+  s.start=st;
+  s.end=s.u?(s.doneAt!=null?s.doneAt:Math.max(st+s.d,now+.01)):s.flex?Math.max(st,S-after(d,i)):st+s.d;
+  c=s.end});
+ d.end=c;
+}
+/* Prep gate: a dish's first step (or a step after a keep-warm) won't start until its prep is ticked.
+   Mid-dish steps never wait: food already cooking can't be paused. */
+const gate=s=>$('o-wait').checked&&s.prep&&!s.ok&&!s.skip&&s.at==null&&(s.i===0||s.dish.steps[s.i-1].flex);
+function plan(){
+ const mins=DISHES.map(laneMin),need=Math.max(...mins);
+ if(replan){const old=S,slow=DISHES[mins.indexOf(need)],quiet=replan==='quiet';S=need;replan=false;
+  if(old-S>2)note('Serve '+fmt(old-S)+' earlier','New plan. Serving '+spoken(old-S)+' earlier.');
+  else if(!quiet&&S>now)note('No change: '+slow.n.toLowerCase()+' sets the serve time','')}
+ else S=Math.max(S,need);
+ DISHES.forEach(layout);
+ if(started)for(const s of STEPS)if(s.at==null&&now>=s.start&&!gate(s))s.at=s.start;
+}
+function note(txt,speech){
+ log.unshift({kind:'plan',c:'#ffc93c',t:now,small:'Re-plan',big:txt});
+ say(speech);renderLog();
+}
+function status(s){
+ if(!started||now<s.start)return 'up';
+ if(s.at==null)return 'wait';
+ if(s.u)return s.doneAt!=null?'done':(now>=s.start+s.d?'hold':'act');
+ return now>=s.end?'done':'act';
+}
+
+/* ---- alerts ---- */
+function beep(seq,type,gain){
+ if(!ctx||!$('o-sound').checked)return;
+ let t=ctx.currentTime;
+ for(const [f,dur] of seq){const o=ctx.createOscillator(),g=ctx.createGain();o.type=type;o.frequency.value=f;
+  g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(gain,t+.01);g.gain.exponentialRampToValueAtTime(.001,t+dur);
+  o.connect(g).connect(ctx.destination);o.start(t);o.stop(t+dur+.02);t+=dur+.05}
+}
+const SOUND={
+ prep:()=>beep([[660,.22],[880,.32]],'sine',.25),
+ next:()=>beep([[880,.12],[880,.12]],'triangle',.3),
+ now:()=>beep([[988,.13],[1319,.13],[988,.13],[1319,.25]],'square',.12),
+ hold:()=>beep([[523,.25],[392,.4]],'sine',.3),
+ wait:()=>beep([[523,.25],[392,.25],[523,.25],[392,.4]],'sine',.3),
+ serve:()=>beep([[523,.15],[659,.15],[784,.15],[1047,.4]],'triangle',.3)
+};
+const VIB={prep:[80],next:[80,60,80],now:[300,100,300],hold:[150,80,150,80,150],wait:[150,80,150,80,150],serve:[200,100,200,100,400]};
+function say(txt){
+ if(!$('o-voice').checked||!('speechSynthesis' in window))return;
+ try{const u=new SpeechSynthesisUtterance(txt);u.rate=1.05;speechSynthesis.speak(u)}catch(e){}
+}
+function fire(kind,s){
+ const d=s&&s.dish,lead=s?s.start-now:0,m={kind,c:d?d.c:'#ffc93c',id:s&&s.id,t:now};
+ if(kind==='prep'){m.small='Get ready · '+d.n;m.big=s.prep.txt;m.sub='Needed in '+fmt(lead)+' for: '+s.t.toLowerCase();m.say=d.n+'. In '+spoken(lead)+', you will need: '+s.prep.txt+'.'}
+ if(kind==='next'){const miss=s.prep&&!s.ok;m.miss=miss;m.small='Next up · '+d.n;m.big=s.how;m.sub='In '+fmt(lead)+(miss?'. Not ticked yet: '+s.prep.txt:'');m.say='Coming up, '+d.n+': '+s.how+'.'+(miss?' Is this ready? '+s.prep.txt+'.':'')}
+ if(kind==='now'){m.small='Now · '+d.n;m.big=s.how;m.sub=s.u?'Cook '+s.cue+', then tap Done.':fmt(s.d)+' on the timer';m.say='Now. '+d.n+'. '+s.how+'.'}
+ if(kind==='hold'){m.small='Check · '+d.n;m.big='Is it ready?';m.sub='Cook '+s.cue+'. Dishes that haven\'t started yet wait for you.';m.say='Check the '+d.n.toLowerCase()+'. Tap done when '+s.cue.replace(/^until /,'')+'.'}
+ if(kind==='wait'){m.small='Waiting on you · '+d.n;m.big=s.prep.txt;m.sub=d.n+' can\'t start until this is done. Dishes that haven\'t started wait too.';m.say=d.n+' is waiting for: '+s.prep.txt+'. Tick it when it is ready.'}
+ if(kind==='serve'){m.small='All done';m.big='Plate up!';m.sub='Everything is ready.';m.say='Everything is ready. Plate up!'}
+ log.unshift(m);if(log.length>40)log.pop();
+ SOUND[m.miss?'now':kind]();
+ if($('o-vib').checked&&navigator.vibrate)try{navigator.vibrate(VIB[kind])}catch(e){}
+ say(m.say);
+ if($('o-flash').checked)flash(m);
+ renderLog();
+}
+function check(){
+ for(const d of DISHES){let blocked=false;
+  for(const s of d.steps){const st=status(s);
+   if(st==='done')continue;
+   if(blocked){if(st==='up'){s.f.next=null;s.f.now=false}continue}
+   if(st==='hold'){if(!s.f.hold){s.f.hold=true;fire('hold',s)}blocked=true;continue}
+   if(st==='wait'){if(!s.f.wait){s.f.wait=true;fire('wait',s)}blocked=true;continue}
+   if(st==='up'){
+    if(s.prep&&!s.f.prep&&!s.ok&&now>=alertAt(s)){s.f.prep=true;fire('prep',s)}
+    if(s.f.next!=null&&s.start-s.f.next>15)s.f.next=null; /* re-plan pushed it later: warn again */
+    if(s.f.next==null&&now>=s.start-nextW&&s.start-now>1){s.f.next=s.start;fire('next',s)}
+   }
+   if(!s.f.now&&now>=s.start){s.f.now=true;s.f.next=s.start;fire('now',s)}
+  }}
+ if(!served&&DISHES.every(d=>d.steps.every(s=>status(s)==='done'))){served=true;fire('serve');playing=false;$('play').textContent='Finished'}
+}
+let flashT=0;
+function flash(m){
+ const f=$('flash');f.className='on '+(m.kind==='now'||m.kind==='serve'?'now':'');f.style.setProperty('--c',m.c);
+ const btns=m.kind==='prep'||m.kind==='wait'||m.miss?`<button data-ok="${m.id}" data-close>It's ready ✓</button><button data-close>Got it</button>`
+  :m.kind==='hold'?`<button data-done="${m.id}" data-close>Done</button><button data-close>Not yet</button>`
+  :`<button data-close>Got it</button>`;
+ f.innerHTML=`<div><small></small><strong></strong><p></p><div class="acts">${btns}</div></div>`;
+ f.querySelector('small').textContent=m.small;f.querySelector('strong').textContent=m.big;f.querySelector('p').textContent=m.sub;
+ clearTimeout(flashT);
+ if(m.kind!=='hold'&&m.kind!=='wait')flashT=setTimeout(()=>f.className='',m.kind==='next'?3500:6000);
+}
+
+/* ---- timeline ---- */
+let rows=[],ticks=[];
+function build(){
+ const L=$('lanes');
+ rows=view==='dish'?DISHES.map(d=>({k:d.k,n:d.n,c:d.c})):STATIONS.map(s=>({k:s,n:s,c:'#5a5048'}));
+ L.innerHTML=`<div class="lane ruler"><div></div><div class="track" id="ruler"></div></div>`+
+  rows.map(r=>`<div class="lane"><div><i style="background:${r.c}"></i>${r.n}</div><div class="track" data-r="${r.k}"></div></div>`).join('')+
+  `<div class="nowline"></div>`;
+ for(const s of STEPS){
+  const tr=L.querySelector(`[data-r="${view==='dish'?s.dish.k:s.st}"]`);
+  s.el=document.createElement('div');s.el.className='blk';s.el.style.setProperty('--c',s.dish.c);
+  s.el.innerHTML='<b></b><span></span>';s.el.firstChild.textContent=s.t;s.el.lastChild.textContent=view==='dish'?s.st:s.dish.n;
+  s.tail=null;
+  if(s.prep){s.tail=document.createElement('div');s.tail.className='tail';s.tail.style.setProperty('--c',s.dish.c);s.tail.title=s.prep.txt;tr.appendChild(s.tail)}
+  tr.appendChild(s.el);
+ }
+ ticks=[];const R=$('ruler');
+ for(let i=0;i<24;i++){const t=document.createElement('div');t.className='tick';R.appendChild(t);ticks.push(t)}
+}
+function draw(){
+ const R=$('ruler');if(!R)return;
+ const W=R.clientWidth,pps=W/win,x0=W*.15,x=t=>(t-now)*pps+x0;
+ for(const s of STEPS){
+  const st=status(s);
+  s.el.className='blk '+st+(s.u?' u':'');
+  s.el.style.left=x(s.start)+'px';s.el.style.width=Math.max(4,(s.end-s.start)*pps-2)+'px';
+  if(s.tail){const a=alertAt(s);s.tail.style.left=x(a)+'px';s.tail.style.width=Math.max(0,(s.start-a)*pps)+'px';
+   s.tail.classList.toggle('ok',!!s.ok);s.tail.style.display=st==='up'?'':'none'}
+ }
+ const step=win>900?120:60,first=Math.floor((now-x0/pps)/step)*step;
+ ticks.forEach((el,i)=>{const t=first+i*step;el.style.left=x(t)+'px';el.textContent=fmt(t)});
+}
+
+/* ---- panels ---- */
+let nowKey='',prepKey='',lay='full',sheetOpen=false,nextKey='',sheetKey='';
+const SHORT={'Grill':'Grill','Pan 1':'Pan 1','Pan 2':'Pan 2','Small pan':'Pot','Toaster':'Toast','Oven':'Oven','Counter':'Board'};
+const prepRows=pr=>pr.length?pr.map(s=>`<div class="prep ${now>=alertAt(s)?'due':''} ${s.ok?'ok':''}" style="--c:${s.dish.c}">
+   <button data-ok="${s.id}" aria-pressed="${!!s.ok}" aria-label="Mark ready: ${s.prep.txt}">${s.ok?'✓':''}</button>
+   <div><b>${s.prep.txt}</b><span class="cd">${s.dish.n} · ${s.t.toLowerCase()} · <span data-cd="${s.id}" data-m="need"></span></span></div></div>`).join('')
+   :'<p class="empty">No prep coming up.</p>';
+/* ---- phone mock-ups ---- */
+const FLASH=$('flash');
+function buildPhone(){
+ const P=$('phone');
+ document.body.appendChild(FLASH); /* rescue the alert overlay before the old phone is wiped */
+ for(const s of STEPS){s.pel=null;s.ptl=null}
+ if(lay==='full'){P.hidden=true;$('lanes').hidden=false;P.innerHTML='';return}
+ P.hidden=false;$('lanes').hidden=true;
+ const port=lay==='portrait';
+ const tl=STATIONS.map(st=>`<div class="${port?'col':'row'}"><i>${SHORT[st]}</i><div class="tr" data-p="${st}"></div></div>`).join('');
+ const bar='<div class="pbar"><b data-serve></b><span data-clock></span></div>';
+ P.innerHTML=port
+  ?`<div class="dev p"><div class="scr">${bar}<div id="pnext"></div><div class="vt">${tl}<div class="pnow"></div></div><div class="sheet" id="psheet"></div></div></div>`
+  :`<div class="dev l"><div class="scr"><div class="ht">${tl}<div class="pnow"></div></div><div class="side">${bar}<div id="pnext"></div><div class="list" id="psheet"></div></div></div></div>`;
+ for(const s of STEPS){const tr=P.querySelector(`[data-p="${s.st}"]`);
+  if(s.prep){s.ptl=document.createElement('div');s.ptl.className='pt';s.ptl.style.setProperty('--c',s.dish.c);tr.appendChild(s.ptl)}
+  s.pel=document.createElement('div');s.pel.className='pb';s.pel.style.setProperty('--c',s.dish.c);s.pel.textContent=s.t;tr.appendChild(s.pel)}
+ P.querySelector('.scr').appendChild(FLASH);
+ nextKey=sheetKey='';
+}
+function drawPhone(){
+ if(lay==='full')return;
+ const P=$('phone'),tr=P.querySelector('.tr');if(!tr)return;
+ const port=lay==='portrait',L=port?tr.clientHeight:tr.clientWidth,pps=L/win,o=L*(port?.1:.15),x=t=>(t-now)*pps+o;
+ const pos=port?'top':'left',size=port?'height':'width';
+ for(const s of STEPS){const st=status(s);
+  s.pel.className='pb '+st;s.pel.style[pos]=x(s.start)+'px';s.pel.style[size]=Math.max(4,(s.end-s.start)*pps-2)+'px';
+  if(s.ptl){const a=alertAt(s);s.ptl.style[pos]=x(a)+'px';s.ptl.style[size]=Math.max(0,(s.start-a)*pps)+'px';
+   s.ptl.style.display=st==='up'?'':'none';s.ptl.style.opacity=s.ok?'.2':''}}
+ const n=P.querySelector('.pnow');
+ if(port)n.style.top=(24+o)+'px';else n.style.left=(58+o)+'px';
+}
+function nextCard(c){
+ if(!started)return '<div class="next" style="--c:#ffc93c"><small><span>Before you begin</span></small><strong>Tick the start list</strong><button data-start>Start anyway</button></div>';
+ if(!c)return '<div class="next" style="--c:#ffc93c"><strong>Plate up!</strong></div>';
+ const st=status(c),h=`<small><span>${c.dish.n} · ${c.st}</span>`;
+ if(st==='wait')return `<div class="next wait" style="--c:${c.dish.c}">${h}<span>waiting on you</span></small><strong>Prep: ${c.prep.txt}</strong><button data-ok="${c.id}" data-set>It's ready ✓</button></div>`;
+ if(st==='hold')return `<div class="next hold" style="--c:${c.dish.c}">${h}<span>check</span></small><strong>Is it ${c.cue.replace(/^until /,'')}?</strong><button data-done="${c.id}">Done</button></div>`;
+ const need=c.prep&&!c.ok&&now>=alertAt(c);
+ return `<div class="next" style="--c:${c.dish.c}">${h}<span data-cd="${c.id}" data-m="in"></span></small><strong>${c.how}</strong>${need?`<button data-ok="${c.id}" data-set>Ready: ${c.prep.txt}</button>`:''}</div>`;
+}
+function panels(){
+ const act=STEPS.filter(s=>{const t=status(s);return t==='act'||t==='hold'||t==='wait'});
+ const k1=act.map(s=>s.id+status(s)).join();
+ if(k1!==nowKey){nowKey=k1;
+  $('nowp').innerHTML=act.length?act.map(s=>{const h=status(s)==='hold';if(status(s)==='wait')return `<div class="card hold" style="--c:${s.dish.c}">
+   <div class="row"><b>${s.dish.n}</b><span class="st">${s.st} · waiting on prep</span></div><p>${s.prep.txt}</p>
+   <div class="row"><span class="cd">Then: ${s.how.toLowerCase()}</span><button data-ok="${s.id}" data-set>It's ready ✓</button></div></div>`;return `<div class="card ${h?'hold':''}" style="--c:${s.dish.c}">
+   <div class="row"><b>${s.dish.n}</b><span class="st">${s.st}</span></div><p>${s.how}</p>
+   ${s.u?`<div class="row"><span class="cd" data-cd="${s.id}" data-m="u"></span><button data-done="${s.id}">${h?'Done':'Done early'}</button></div>`
+   :`<div class="bar"><i data-bar="${s.id}"></i></div><span class="cd" data-cd="${s.id}" data-m="left"></span>`}</div>`}).join('')
+   :`<p class="empty">${!started?'Nothing yet. Tick the setup list to start the clock.':'Nothing cooking right now.'}</p>`;
+ }
+ const pr=STEPS.filter(s=>s.prep&&status(s)==='up'&&s.start-now<=900).sort((a,b)=>a.start-b.start);
+ const k2=pr.map(s=>s.id+(s.ok?1:0)+(now>=alertAt(s)?1:0)).join();
+ if(k2!==prepKey){prepKey=k2;
+  $('prepp').innerHTML=prepRows(pr);
+ }
+ if(lay!=='full'){
+  const c=STEPS.find(z=>{const t=status(z);return t==='wait'||t==='hold'})||STEPS.filter(z=>status(z)==='up').sort((a,b)=>a.start-b.start)[0];
+  const nk=!started?'pre':c?c.id+status(c)+(c.ok?1:0)+(c.prep&&now>=alertAt(c)?1:0):'end';
+  if(nk!==nextKey){nextKey=nk;$('pnext').innerHTML=nextCard(c)}
+  const sk=k2+sheetOpen;
+  if(sk!==sheetKey){sheetKey=sk;$('psheet').innerHTML=lay==='portrait'
+   ?`<button data-sheet aria-expanded="${sheetOpen}"><b>Get ready</b><span>${pr.length} item${pr.length===1?'':'s'} ${sheetOpen?'▾':'▴'}</span></button>`+prepRows(sheetOpen?pr:pr.slice(0,1))
+   :'<h2>Get ready</h2>'+prepRows(pr)}
+ }
+ for(const el of document.querySelectorAll('[data-cd]')){const s=STEPS.find(z=>z.id===el.dataset.cd),m=el.dataset.m;
+  el.textContent=m==='in'?(now<s.start?'in '+fmt(s.start-now):'now'):m==='left'?fmt(s.end-now)+' left':m==='need'?'needed in '+fmt(s.start-now)
+   :now<s.start+s.d?'about '+fmt(s.start+s.d-now)+', '+s.cue:'Waiting on you: '+fmt(now-s.start-s.d)+' past the estimate'}
+ for(const el of document.querySelectorAll('[data-bar]')){const s=STEPS.find(z=>z.id===el.dataset.bar);el.style.width=Math.min(100,(now-s.start)/(s.end-s.start)*100)+'%'}
+ $('serve').textContent=fmt(Math.max(0,S-now));
+ for(const e of document.querySelectorAll('[data-serve]'))e.textContent=$('serve').textContent;
+ $('clock').textContent=!started?'Clock starts when you\'re set up':'Serve in · cooking for '+fmt(now);
+ for(const e of document.querySelectorAll('[data-clock]'))e.textContent=started?'serve in · '+fmt(now)+' in':'clock not started';
+}
+const KIND={prep:'Prep',next:'Next',now:'Now',hold:'Check',wait:'Wait',serve:'Serve',plan:'Plan'};
+function renderLog(){
+ $('log').innerHTML=log.slice(0,12).map(m=>`<li style="--c:${m.c}"><span class="t">${fmt(m.t)}</span><span class="k" style="color:${m.c}">${KIND[m.kind]}</span><span></span></li>`).join('');
+ [...$('log').children].forEach((li,i)=>li.lastChild.textContent=log[i].small.split(' · ').pop()+': '+log[i].big);
+}
+
+/* ---- loop & controls ---- */
+function frame(ts){
+ const dt=Math.min(.25,(ts-last)/1000);last=ts;
+ if(playing)now+=dt*speed;
+ plan();if(started)check();draw();drawPhone();panels();
+ requestAnimationFrame(frame);
+}
+function renderSetup(){
+ const el=$('setup');
+ if(started){el.hidden=true;return}
+ el.hidden=false;
+ el.innerHTML='<h2>Before you begin</h2><p>The cooking clock starts when these are done.</p>'+SETUP.map(s=>`<div class="prep ${s.ok?'ok':''}" style="--c:${s.dish.c}"><button data-ok="${s.id}" aria-pressed="${!!s.ok}" aria-label="Mark ready: ${s.prep.txt}">${s.ok?'✓':''}</button><div><b>${s.prep.txt}</b><span class="cd">${s.dish.n} · ${s.t.toLowerCase()}</span></div></div>`).join('');
+ $('play').textContent=SETUP.every(s=>s.ok)?'Start cooking':'Start anyway';
+}
+function startCooking(){
+ if(!ctx)try{ctx=new (window.AudioContext||window.webkitAudioContext)()}catch(e){}
+ if(ctx&&ctx.state==='suspended')ctx.resume();
+ for(const s of SETUP)if(!s.ok)s.skip=true;
+ started=true;playing=true;$('play').textContent='Pause';renderSetup();
+}
+function reset(){
+ now=START;served=false;log=[];S=SERVE;replan=false;
+ for(const s of STEPS){s.f={};s.ok=false;s.doneAt=null;s.at=null;s.skip=false}
+ playing=false;started=false;nowKey=prepKey='';renderSetup();
+ $('log').innerHTML='<li class="empty" style="display:block">No alerts yet. Press Start cooking.</li>';
+ $('flash').className='';
+}
+function seg(id,fn){$(id).addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+ for(const x of $(id).children)x.setAttribute('aria-pressed',x===b);fn(b.dataset.v)})}
+$('play').addEventListener('click',()=>{
+ if(!started)return startCooking();
+ if(ctx&&ctx.state==='suspended')ctx.resume();
+ if(served)return;
+ playing=!playing;$('play').textContent=playing?'Pause':'Resume';
+});
+$('skip').addEventListener('click',()=>{now+=60});
+$('reset').addEventListener('click',reset);
+seg('speed',v=>speed=+v);
+seg('view',v=>{view=v;build()});
+seg('zoom',v=>win=+v);
+seg('layout',v=>{lay=v;buildPhone()});
+$('margin').addEventListener('input',e=>{margin=+e.target.value;$('v-margin').textContent=margin+' s'});
+$('next').addEventListener('input',e=>{nextW=+e.target.value;$('v-next').textContent=nextW+' s'});
+$('test').addEventListener('click',()=>{
+ if(!ctx)try{ctx=new (window.AudioContext||window.webkitAudioContext)()}catch(e){}
+ ['prep','next','now','hold'].forEach((k,i)=>setTimeout(SOUND[k],i*1100));
+});
+document.addEventListener('click',e=>{
+ const ok=e.target.closest('[data-ok]'),dn=e.target.closest('[data-done]'),cl=e.target.closest('[data-close]');
+ if(ok){const s=STEPS.find(z=>z.id===ok.dataset.ok);if(s){s.ok=ok.hasAttribute('data-close')||ok.hasAttribute('data-set')?true:!s.ok;
+  if(s.ok&&started&&s.at==null&&now>=s.start)replan='quiet';
+  if(!started){renderSetup();if(SETUP.every(z=>z.ok))startCooking()}}}
+ if(dn){const s=STEPS.find(z=>z.id===dn.dataset.done);if(s&&s.doneAt==null&&now>=s.start){s.doneAt=now;replan=true}}
+ if(cl){$('flash').className='';clearTimeout(flashT)}
+ if(e.target.closest('[data-sheet]')){sheetOpen=!sheetOpen}
+ if(e.target.closest('[data-start]')&&!started)startCooking();
+});
+plan();
+const SETUP=STEPS.filter(s=>s.prep&&s.prep.lead<=300&&alertAt(s)<120);
+renderSetup();
+build();
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
