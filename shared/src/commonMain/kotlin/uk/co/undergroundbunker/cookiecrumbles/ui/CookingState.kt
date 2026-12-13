@@ -83,10 +83,8 @@ class CookingState(val meal: Meal, private val output: AlertOutput) {
 
     fun togglePrep(stepId: String) = setPrep(stepId, !session.planned(stepId).prepReady)
 
-    fun setPrep(stepId: String, ready: Boolean = true) {
-        session.setPrepReady(stepId, ready)
-        if (!session.started && session.setupComplete) start()
-    }
+    /** Ticking prep never starts the clock by itself: the cook presses Start when ready. */
+    fun setPrep(stepId: String, ready: Boolean = true) = session.setPrepReady(stepId, ready)
 
     fun done(stepId: String) = session.markDone(stepId)
 
@@ -97,8 +95,9 @@ class CookingState(val meal: Meal, private val output: AlertOutput) {
         plan.firstOrNull { it.status == StepStatus.WAITING_ON_PREP || it.status == StepStatus.HOLD }
             ?: plan.filter { it.status == StepStatus.UP }.minByOrNull { it.startSec }
 
-    /** Prep needed in the next 15 minutes, soonest first. */
+    /** Before cooking: just the start list. While cooking: prep needed in the next 15 minutes, soonest first. */
     fun prepList(plan: List<PlannedStep>): List<PlannedStep> =
-        plan.filter { it.step.prep != null && it.status == StepStatus.UP && it.startSec - clock <= 900 }
+        if (!session.started) plan.filter { it.step in session.setupItems }
+        else plan.filter { it.step.prep != null && it.status == StepStatus.UP && it.startSec - clock <= 900 }
             .sortedBy { it.startSec }
 }

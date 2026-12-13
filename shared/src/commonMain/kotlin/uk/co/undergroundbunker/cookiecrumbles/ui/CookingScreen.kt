@@ -112,8 +112,9 @@ private fun Chip(label: String, onClick: () -> Unit) {
 private fun NextCard(state: CookingState, plan: List<PlannedStep>, modifier: Modifier) {
     val s = state.session
     if (!s.started) {
-        Card(Yolk, "Before you begin", null, "Tick the start list", modifier) {
-            CardButton("Start anyway") { state.start() }
+        val ready = s.setupComplete
+        Card(Yolk, "Before you begin", null, if (ready) "All set" else "Tick the start list below", modifier) {
+            CardButton(if (ready) "Start cooking" else "Start anyway") { state.start() }
         }
         return
     }
